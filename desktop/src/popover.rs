@@ -1,5 +1,5 @@
-//! A popup of the overlay's in a window of its own: a transparent layer-shell surface over
-//! the overlay's screen with the popup drawn in it where its button is. The overlay only
+//! A popup of the overlay's in a window of its own: a transparent surface over the
+//! overlay's screen with the popup drawn in it where its button is. The overlay only
 //! hears of clicks that land on it and never takes the keyboard, so there a popup could not
 //! be closed by a click in the game, nor searched. This surface gets every click, and one
 //! outside the popup closes it; a type picker's takes the keyboard for its search, where
@@ -9,16 +9,18 @@
 //! shows the same choices, their clicks emit the same commands, and it goes when its popup
 //! is no longer the one open.
 //!
-//! Linux only: nowhere else is there a layer shell, and the overlay draws its popups in
-//! place.
+//! On Linux it is a layer-shell surface, and every popup of the overlay's gets one. On
+//! Windows it is a pop-up window that takes the keyboard from the game, so only the type
+//! picker gets one, for its search: the game has the keyboard back when it closes, and it
+//! closes when something else takes the keyboard. macOS draws its popups in place.
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    Anchor, AnyWindowHandle, App, AppContext, Bounds, Context, DisplayId, Entity,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
-    Render, Styled, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, anchored, div, point, px, size,
+    Anchor, AnyWindowHandle, App, AppContext, Context, DisplayId, Entity, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, Styled,
+    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    anchored, div, point, px,
 };
 
 use crate::api::SignatureEdit;
@@ -31,6 +33,9 @@ pub(crate) struct Popover {
     at: (f32, f32),
     /// A type picker's search.
     search: Option<Entity<InputState>>,
+    /// The window that had the keyboard before this one took it.
+    #[cfg(windows)]
+    back: Option<crate::native::Foreground>,
     gone: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -57,9 +62,20 @@ impl Popover {
             if sigs.is_open(this.popup) && there {
                 cx.notify();
             } else if !std::mem::replace(&mut this.gone, true) {
+                #[cfg(windows)]
+                if let Some(back) = this.back.take() {
+                    crate::native::give_back(back);
+                }
                 window.remove_window();
             }
         })];
+        // Left open behind another window, it would go on taking every click on the screen.
+        #[cfg(windows)]
+        subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.dismiss(cx);
+            }
+        }));
         let search =
             subject(popup).filter(|(_, types)| *types).map(|_| {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder(sigs::TYPE_SEARCH));
@@ -78,6 +94,8 @@ impl Popover {
             popup,
             at,
             search,
+            #[cfg(windows)]
+            back: None,
             gone: false,
             _subscriptions: subscriptions,
         }
@@ -171,6 +189,7 @@ impl Render for Popover {
 
 /// Open `popup` by `at` on `display`, the screen the overlay is on. Only where there is a
 /// layer shell to open it on.
+#[cfg(target_os = "linux")]
 pub(crate) fn open(
     sigs: Entity<Sigs>,
     popup: Popup,
@@ -179,6 +198,7 @@ pub(crate) fn open(
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
     use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+    use gpui_kit::{Bounds, size};
     let typed = subject(popup).is_some_and(|(_, types)| types);
     let options = WindowOptions {
         titlebar: None,
@@ -210,6 +230,46 @@ pub(crate) fn open(
     // make the surface bigger than the screen.
     let handle = cx.open_window(options, move |window, cx| {
         cx.new(|cx| Popover::new(sigs, popup, at, window, cx))
+    })?;
+    Ok(handle.into())
+}
+
+/// Open `popup` by `at` on `display`, the screen the overlay is on: a window the size of
+/// that screen, as the overlay is, so the overlay's coordinates are this one's. It takes
+/// the keyboard, which is the point of it.
+#[cfg(windows)]
+pub(crate) fn open(
+    sigs: Entity<Sigs>,
+    popup: Popup,
+    at: (f32, f32),
+    display: Option<DisplayId>,
+    cx: &mut App,
+) -> anyhow::Result<AnyWindowHandle> {
+    let screen = display
+        .and_then(|id| cx.find_display(id))
+        .or_else(|| cx.primary_display())
+        .ok_or_else(|| anyhow::anyhow!("no screen to open the popup on"))?;
+    let back = crate::native::foreground();
+    let options = WindowOptions {
+        titlebar: None,
+        window_bounds: Some(WindowBounds::Windowed(screen.bounds())),
+        display_id: Some(screen.id()),
+        app_id: Some("wormholesystems-popover".into()),
+        window_background: WindowBackgroundAppearance::Transparent,
+        kind: WindowKind::PopUp,
+        focus: true,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        ..Default::default()
+    };
+    let handle = cx.open_window(options, move |window, cx| {
+        window.activate_window();
+        cx.new(|cx| {
+            let mut popover = Popover::new(sigs, popup, at, window, cx);
+            popover.back = back;
+            popover
+        })
     })?;
     Ok(handle.into())
 }

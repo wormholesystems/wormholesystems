@@ -94,6 +94,52 @@ fn apply(handle: RawWindowHandle, clicks: Clicks) {
     };
 }
 
+/// A window that had the keyboard, to hand it back to.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Foreground(usize);
+
+/// Whether one of this app's windows has the keyboard.
+#[cfg(windows)]
+fn ours_in_front() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
+
+    // SAFETY: takes no arguments; the window it names may close at any moment, which the
+    // call below tolerates (it then reports no process).
+    let hwnd = unsafe { GetForegroundWindow() };
+    let mut pid = 0u32;
+    // SAFETY: `pid` is a local the call writes the owning process id into.
+    unsafe { GetWindowThreadProcessId(hwnd, &raw mut pid) };
+    pid == std::process::id()
+}
+
+/// The window that has the keyboard now: the game, as a rule, since the overlay never
+/// takes it.
+#[cfg(windows)]
+pub(crate) fn foreground() -> Option<Foreground> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    // SAFETY: takes no arguments and hands back a handle, or null when nothing has focus.
+    let hwnd = unsafe { GetForegroundWindow() };
+    (!hwnd.is_null()).then(|| Foreground(hwnd.addr()))
+}
+
+/// Hand the keyboard back to `to`, if it is still ours to give: when the pilot has gone to
+/// another window meanwhile, it stays there.
+#[cfg(windows)]
+pub(crate) fn give_back(to: Foreground) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+
+    if !ours_in_front() {
+        return;
+    }
+    // SAFETY: a window handle is an opaque id that Windows looks up, never a pointer it
+    // reads through: one whose window has closed since is refused and nothing else happens.
+    unsafe { SetForegroundWindow(std::ptr::without_provenance_mut(to.0)) };
+}
+
 /// Give the window the light or dark app icon, as the theme goes. The exe's own icon, the
 /// one Explorer shows, stays the light one.
 #[cfg(windows)]
