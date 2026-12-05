@@ -53,9 +53,9 @@ export const SIGNATURE_MASS_OPTIONS = MASS_OPTIONS.map((o) => ({
 	dot: o.dot,
 }));
 
-// `small` is what EVE calls frigate-sized.
+// `small` is what EVE calls frigate-sized, though destroyers fit and so does a HIC with a ZPME.
 export const SIZE_OPTIONS: { value: WormholeSize; label: string; letter: string }[] = [
-	{ value: 'small', label: 'Frigate', letter: 'S' },
+	{ value: 'small', label: 'Small', letter: 'S' },
 	{ value: 'medium', label: 'Medium', letter: 'M' },
 	{ value: 'large', label: 'Large', letter: 'L' },
 	{ value: 'xl', label: 'Extra Large', letter: 'XL' },

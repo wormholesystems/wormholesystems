@@ -49,7 +49,7 @@ K-space:   {alias} {class} {sig} {name} {region}
 
 A token with no value simply disappears, and the extra spacing around it collapses — so a template never leaves a gap or a stray separator. This keeps names tidy when information is missing or a hole is still fresh:
 
-- **`{size}`** only shows for **restrictive** holes — `SM` (frigate), `MD` (medium) and `XM` (very large only). A regular large-ship hole is the common case, so it shows nothing.
+- **`{size}`** only shows for **restrictive** holes — `SM` (small), `MD` (medium) and `XM` (very large only). A regular large-ship hole is the common case, so it shows nothing.
 - **`{mass}`** stays empty while the hole is fresh and only appears once it's `reduced` or `crit` (critical).
 - **`{life}`** stays empty while the hole is healthy and only appears at `EOL` (under ~4h), `EOL!` (under ~1h) or `EOL!!` (expired, closure imminent).
 - **`{wh}`, `{sig}`, `{size}`** are naturally blank on an unidentified hole or a plain stargate connection, so the same template works everywhere.
@@ -65,7 +65,7 @@ A tight wormhole template that surfaces danger only when it matters:
 ```
 
 - Fresh, large C3 hole with signature `ABC` in your `21` branch → `21 ABC C3`
-- Same hole once it's a frigate-sized, reduced, end-of-life connection → `21 ABC C3 SM reduced EOL`
+- Same hole once it's a small, reduced, end-of-life connection → `21 ABC C3 SM reduced EOL`
 
 Want to see where a return bookmark was made? Add `{current}`:
 
