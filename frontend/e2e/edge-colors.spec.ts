@@ -59,7 +59,7 @@ test('edge colors and dashes per state', async ({ page, api }) => {
 	await openEdgeMenu();
 	await page.getByTestId('size-subtrigger').hover();
 	await expect(
-		page.getByTestId('size-submenu').getByRole('menuitem', { name: 'Frigate' }),
+		page.getByTestId('size-submenu').getByRole('menuitem', { name: 'Small' }),
 	).toBeVisible();
 	// A size set by hand can be taken back off.
 	await expect(

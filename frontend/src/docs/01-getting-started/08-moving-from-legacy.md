@@ -66,7 +66,7 @@ themselves.
 | Map history, ship history, jump log                                | Do not come over.                                                                                                                                  |
 
 The names for mass, lifetime and ship size are the same in both apps (fresh, reduced,
-critical; healthy, EOL, critical, expired; frigate up to extra large). An import of the same
+critical; healthy, EOL, critical, expired; small up to extra large). An import of the same
 file twice is safe: systems, signatures and grants update in place, and a connection that
 already exists is left alone. Importing into an existing map is recorded as one entry in the
 map history and cannot be undone.

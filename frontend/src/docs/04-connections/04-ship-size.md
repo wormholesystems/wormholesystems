@@ -9,11 +9,11 @@ A wormhole's **ship size** is the largest hull it will let through, set by the w
 | Status          | What fits                                                               |
 | --------------- | ----------------------------------------------------------------------- |
 | **Unknown**     | Nobody has read the hole yet. The line carries no size letter.          |
-| **Frigate**     | Frigate-sized hulls only (frigates, destroyers, and similar).           |
+| **Small**       | Frigates and destroyers, and a bigger hull fitted to shed its mass.     |
 | **Medium**      | Up to battlecruiser- and industrial-sized hulls.                        |
 | **Large**       | Up to battleships.                                                      |
 | **Extra Large** | Capital-class hulls — carriers, dreadnoughts, freighters, and the like. |
 
 Identifying the signature sets the size for you and locks it, since the wormhole type says what fits. Anything you set by hand can be set back to **Unknown**.
 
-Recording ship size stops someone bringing a hull that simply can't fit — and lets autopilot avoid routing a large ship through a frigate hole.
+Recording ship size stops someone bringing a hull that simply can't fit — and lets autopilot avoid routing a large ship through a small hole.
