@@ -104,6 +104,18 @@ jobs:
       - name: Install cargo-packager
         run: cargo install cargo-packager --version 0.11.8 --locked
 
+      # cargo-packager fetches AppRun with mode 0764 and keeps one that is already there.
+      # appimagetool now refuses an AppRun that not everyone can run, so fetch it first.
+      - name: Fetch AppRun
+        if: runner.os == 'Linux'
+        run: |
+          dir="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$dir/AppRun-x86_64" \
+            https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 755 "$dir/AppRun-x86_64"
+
       - name: Package
         env:
           OUT: target/${{ matrix.triple }}/release
