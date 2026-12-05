@@ -136,6 +136,9 @@ pub(crate) enum Popups {
     /// Each in a window of its own over the screen (see `popover`), which a click anywhere
     /// else closes and which takes the keyboard when there is something to type.
     Windowed,
+    /// A window only for the type picker, whose search is typed into, and the rest in the
+    /// overlay: on Windows any window that is clicked takes the keyboard from the game.
+    Typed,
 }
 
 impl Popups {
@@ -144,6 +147,8 @@ impl Popups {
     pub(crate) fn detect() -> Self {
         if cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some() {
             Popups::Windowed
+        } else if cfg!(windows) {
+            Popups::Typed
         } else {
             Popups::Inline
         }
@@ -341,11 +346,16 @@ impl Sigs {
 
     /// Whether `popup` is drawn in a window of its own rather than under its button.
     pub(crate) fn detached(&self, popup: Popup) -> bool {
-        let overlay = match popup {
-            Popup::Picker(picker) => picker.overlay,
-            Popup::Quick => true,
+        let (overlay, typed) = match popup {
+            Popup::Picker(picker) => (picker.overlay, picker.kind == PickerKind::Type),
+            Popup::Quick => (true, false),
         };
-        overlay && self.popups == Popups::Windowed
+        overlay
+            && match self.popups {
+                Popups::Windowed => true,
+                Popups::Typed => typed,
+                Popups::Inline => false,
+            }
     }
 
     /// Where the popup open in the overlay landed, for its input region.

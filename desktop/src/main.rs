@@ -16,7 +16,7 @@ mod jump;
 mod native;
 mod overlay;
 mod plan;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod popover;
 mod scan;
 mod sigs;

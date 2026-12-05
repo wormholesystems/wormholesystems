@@ -31,7 +31,7 @@ use crate::overlay;
 use crate::plan::{
     JumpContext, LastJump, LoneGhost, Plan, bookmark_for, landed_on, plan_jump, submit,
 };
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use crate::popover;
 use crate::scan;
 use crate::sigs::{Ask, Command, Here, PickerKind, Popup, Popups, Quick, Review, Sigs, Tone};
@@ -698,7 +698,14 @@ impl DesktopApp {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(HEARTBEAT).await;
-                if this.update(cx, DesktopApp::heartbeat).is_err() {
+                let beat = this.update(cx, |this, cx| {
+                    this.heartbeat(cx);
+                    // A setting changed on the website is followed without a restart.
+                    if this.account.is_some() {
+                        this.load_map_settings(cx);
+                    }
+                });
+                if beat.is_err() {
                     return;
                 }
             }
@@ -1716,10 +1723,10 @@ impl DesktopApp {
         display: Option<DisplayId>,
         cx: &mut Context<'_, Self>,
     ) {
-        // Only Linux has a layer shell to open one on, and only there is one asked for.
-        #[cfg(target_os = "linux")]
+        // macOS has neither a layer shell nor a window made for this, and asks for none.
+        #[cfg(any(target_os = "linux", windows))]
         let opened = popover::open(self.sigs.clone(), popup, at, display, cx).is_ok();
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         let opened = {
             let _ = (popup, at, display);
             false
