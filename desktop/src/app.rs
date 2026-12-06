@@ -23,8 +23,10 @@ use crate::api::NameBookmark;
 use crate::api::{Beat, Client, MapEntry, MapSnapshot, SignatureCatalog, SignatureEdit};
 use crate::chatlog::{self, ChatEvent, Watcher};
 use crate::config::{Config, OverlaySetting};
+use crate::destination::{self, Choice, Route};
 use crate::focus::{self, Focus};
 use crate::fresh::Freshness;
+use crate::home::WayHome;
 use crate::hotkeys::{self, Action, Press, Registry};
 use crate::jump::Grid;
 use crate::overlay;
@@ -143,6 +145,7 @@ pub(crate) struct DesktopApp {
     /// Jumps that landed while another was being asked about, oldest first.
     queued: VecDeque<(String, String, String)>,
     alias_window: Option<AnyWindowHandle>,
+    destination_window: Option<AnyWindowHandle>,
     log: VecDeque<LogLine>,
     capturing: Option<Action>,
     notice_seq: u64,
@@ -245,6 +248,7 @@ impl DesktopApp {
             thinking: false,
             queued: VecDeque::new(),
             alias_window: None,
+            destination_window: None,
             log: VecDeque::new(),
             capturing: None,
             notice_seq: 0,
@@ -1288,12 +1292,14 @@ impl DesktopApp {
         })
     }
 
-    fn run(&mut self, action: Action, cx: &mut Context<'_, Self>) {
+    /// Do what a shortcut does: from the key itself, or from a start with `--run`.
+    pub(crate) fn run(&mut self, action: Action, cx: &mut Context<'_, Self>) {
         match action {
             Action::PasteScan => return self.paste(cx),
             Action::DeleteMissing => return self.delete_missing(cx),
             Action::ToggleOverlay => return self.toggle_overlay(cx),
             Action::SetAlias => return self.open_alias(cx),
+            Action::Destination => return self.open_destination(cx),
             _ => {}
         }
         if self.sigs.read(cx).ask.is_some() {
@@ -1811,6 +1817,126 @@ impl DesktopApp {
                         .ok();
                 }
             }
+        })
+        .detach();
+    }
+
+    // Destinations.
+
+    /// Open the dialog that searches for somewhere to fly to.
+    fn open_destination(&mut self, cx: &mut Context<'_, Self>) {
+        if self.destination_window.is_some() {
+            return;
+        }
+        let Some(client) = self.client() else {
+            return self.tell(
+                Tone::Problem,
+                "Sign in before setting a destination".into(),
+                cx,
+            );
+        };
+        // Whose autopilot it is, settled while the game still has the keyboard: the dialog
+        // takes it next.
+        let first = self.flying();
+        let this = cx.entity().downgrade();
+        let done: destination::Done = Box::new(move |choice, cx| {
+            this.update(cx, |this, cx| {
+                this.destination_window = None;
+                if let Some(choice) = choice {
+                    this.set_destination(choice, cx);
+                }
+            })
+            .ok();
+        });
+        let find_home = self.find_home(&client, cx);
+        // That one first, then everyone else the chat logs know, for Tab.
+        let others = self
+            .characters
+            .iter()
+            .map(|(name, _, _)| name.clone())
+            .filter(|name| Some(name) != first.as_ref());
+        let pilots = first
+            .clone()
+            .into_iter()
+            .chain(others)
+            .map(|name| destination::Pilot {
+                portrait: self.portraits.get(&name).cloned().flatten(),
+                name,
+            })
+            .collect();
+        match destination::open(client, pilots, find_home, done, cx) {
+            Ok(handle) => self.destination_window = Some(handle),
+            Err(err) => self.note(
+                Level::Problem,
+                format!("Could not open the destination search: {err}"),
+            ),
+        }
+    }
+
+    /// The character a destination is for: the one whose game window has the keyboard,
+    /// where the desktop can tell, else the one the app follows. `None` while the chat logs
+    /// have named nobody either, and then it goes to everyone online.
+    fn flying(&self) -> Option<String> {
+        match &self.focus {
+            Focus::Eve(Some(name)) => Some(name.clone()),
+            _ => self.active.clone(),
+        }
+    }
+
+    /// What works out the way home for a pilot, from where the chat logs last put them.
+    fn find_home(&self, client: &Client, cx: &App) -> destination::FindHome {
+        let places: HashMap<String, String> = self
+            .characters
+            .iter()
+            .map(|(name, system, _)| (name.clone(), system.clone()))
+            .collect();
+        let snapshot = self.sigs.read(cx).snapshot.clone();
+        let gates = Arc::clone(&self.stargates);
+        let client = client.clone();
+        Arc::new(
+            move |pilot| match (pilot.and_then(|p| places.get(p)), &snapshot) {
+                (Some(here), Some(snapshot)) => crate::home::find(&client, snapshot, here, &gates),
+                (None, _) => WayHome::Stay("No idea where you are yet.".into()),
+                (_, None) => WayHome::Stay("The map has not been read yet.".into()),
+            },
+        )
+    }
+
+    /// Point the autopilot of the character the dialog was on at what was picked.
+    fn set_destination(&mut self, choice: Choice, cx: &mut Context<'_, Self>) {
+        let character = choice.pilot.clone();
+        let Some(client) = self.client() else {
+            return;
+        };
+        let name = choice.target.name().to_string();
+        let work =
+            cx.background_spawn({
+                let character = character.clone();
+                async move {
+                    client.set_destination(character.as_deref(), choice.target.id(), choice.route)
+                }
+            });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                let who = character.unwrap_or_else(|| "everyone online".into());
+                match result {
+                    Ok(()) if choice.route == Route::Add => {
+                        this.tell(
+                            Tone::Done,
+                            format!("Added {name} to the route of {who}"),
+                            cx,
+                        );
+                    }
+                    Ok(()) => this.tell(Tone::Done, format!("{who} is headed for {name}"), cx),
+                    Err(err) => this.tell(
+                        Tone::Problem,
+                        format!("Could not set {name} as the destination: {err}"),
+                        cx,
+                    ),
+                }
+            })
+            .ok();
         })
         .detach();
     }

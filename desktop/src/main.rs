@@ -7,8 +7,10 @@ mod app;
 mod chatlog;
 mod classes;
 mod config;
+mod destination;
 mod focus;
 mod fresh;
+mod home;
 mod hotkeys;
 mod instance;
 mod jump;
@@ -56,6 +58,24 @@ struct Shell {
 impl Global for Shell {}
 
 fn main() {
+    // `--run <action>`: a key bound in the compositor, asking the running copy to do what
+    // one of its shortcuts does. Never a copy of its own.
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--run") {
+        let action = args.next().unwrap_or_default();
+        match hotkeys::Action::named(&action) {
+            Some(action) if instance::run(action) => {}
+            Some(_) => log(format_args!("the app is not running")),
+            None => {
+                let known: Vec<_> = hotkeys::Action::ALL.iter().map(|a| a.name()).collect();
+                log(format_args!(
+                    "no action called {action:?}; there are: {}",
+                    known.join(", ")
+                ));
+            }
+        }
+        return;
+    }
     // Started again, the app shows the window of the copy that is running.
     let Some(instance) = instance::claim() else {
         return;
@@ -102,8 +122,15 @@ fn main() {
                     for event in events {
                         on_tray(event, cx);
                     }
-                    if instance.show_requested() {
-                        open_main(cx);
+                    for ask in instance.asked() {
+                        match ask {
+                            instance::Ask::Show => open_main(cx),
+                            instance::Ask::Run(action) => {
+                                if let Some(app) = cx.global::<Shell>().app.clone() {
+                                    app.update(cx, |app, cx| app.run(action, cx));
+                                }
+                            }
+                        }
                     }
                 });
             }
