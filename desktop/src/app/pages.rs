@@ -1111,6 +1111,19 @@ impl DesktopApp {
     fn looks_panel(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> Div {
         panel("Appearance", theme)
             .child(setting_row(
+                "Start minimized",
+                Switch::new("start-minimized")
+                    .checked(self.config.start_minimized)
+                    .on_click(cx.listener(|this, _: &bool, _, cx| {
+                        this.toggle_start_minimized(cx);
+                    }))
+                    .into_any_element(),
+            ))
+            .child(muted(
+                "The app starts in the tray, or minimized where there is no tray, and the overlay opens as usual. Starting it again brings this window up.",
+                theme,
+            ))
+            .child(setting_row(
                 "Theme",
                 segmented(
                     "appearance",

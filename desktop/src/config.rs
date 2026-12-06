@@ -24,6 +24,9 @@ pub(crate) struct Config {
     /// Overrides the folder found on its own.
     pub chatlog_dir: Option<PathBuf>,
     pub copy_on_jump: bool,
+    /// Start without the main window: in the tray, or minimized where there is none. The
+    /// overlay opens as its own setting says either way.
+    pub start_minimized: bool,
     /// The character whose system pastes go to and whose jumps are mapped; `None` follows
     /// whoever moved last.
     pub tracked: Option<String>,
@@ -210,6 +213,7 @@ impl Default for Config {
             tab_id: None,
             chatlog_dir: None,
             copy_on_jump: true,
+            start_minimized: false,
             hotkeys: Action::defaults(),
             pick_modifiers: "control+alt".into(),
             appearance: Appearance::System,
@@ -256,6 +260,16 @@ impl Config {
                 (Config::default(), Some(problem))
             }
         }
+    }
+
+    /// Whether the saved config asks to start without the main window. Asked before there
+    /// is a window, so apart from [`Config::load`], which moves a broken file aside and has
+    /// that to report: a file that does not parse starts the usual way.
+    pub(crate) fn starts_minimized() -> bool {
+        path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| toml::from_str::<Config>(&text).ok())
+            .is_some_and(|config| config.start_minimized)
     }
 
     pub(crate) fn save(&self) -> Result<()> {
