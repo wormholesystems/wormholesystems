@@ -71,7 +71,11 @@ fn main() {
             window: None,
             tray: Tray::new(),
         });
-        open_main(cx);
+        if config::Config::starts_minimized() {
+            open(Start::Quiet, cx);
+        } else {
+            open_main(cx);
+        }
         // The overlay and the alias dialog are windows too, so the app runs on with the
         // main one closed. Without a tray there would be nothing left to quit it from.
         cx.on_window_closed(|cx, id| {
@@ -124,8 +128,24 @@ fn on_tray(event: TrayEvent, cx: &mut App) {
     }
 }
 
+/// How the main window comes up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// In front, with the keyboard.
+    Shown,
+    /// Out of the way, for "start minimized". The app needs a window to be made in, so one
+    /// is opened and closed again, which leaves the app in the tray as closing it by hand
+    /// does. Without a tray it stays, minimized, or there would be no way back to it.
+    Quiet,
+}
+
 /// Bring the main window up, opening it again around the running app if it was closed.
 fn open_main(cx: &mut App) {
+    open(Start::Shown, cx);
+}
+
+fn open(start: Start, cx: &mut App) {
+    let quiet = start == Start::Quiet;
     let shell = cx.global::<Shell>();
     if let Some(window) = shell.window
         && window
@@ -145,10 +165,16 @@ fn open_main(cx: &mut App) {
             title: Some(APP_NAME.into()),
             ..Default::default()
         }),
+        show: !quiet,
+        focus: !quiet,
         ..Default::default()
     };
-    let opened = gpui_kit::open_window(options, cx, |window, cx| {
-        running.unwrap_or_else(|| cx.new(|cx| app::DesktopApp::new(window, cx)))
+    let opened = gpui_kit::open_window(options, cx, |window, cx| match running {
+        Some(app) => {
+            app.update(cx, |app, cx| app.adopt(window, cx));
+            app
+        }
+        None => cx.new(|cx| app::DesktopApp::new(window, cx)),
     });
     match opened {
         Ok((window, app)) => {
@@ -157,10 +183,17 @@ fn open_main(cx: &mut App) {
                 let mode = cx.theme().mode;
                 let _ = window.update(cx, |_, window, _| native::set_window_icon(window, mode));
             }
-            cx.activate(true);
             let shell = cx.global_mut::<Shell>();
-            shell.window = Some(window);
             shell.app = Some(app);
+            if !quiet {
+                shell.window = Some(window);
+                cx.activate(true);
+            } else if shell.tray.is_some() {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            } else {
+                shell.window = Some(window);
+                let _ = window.update(cx, |_, window, _| window.minimize_window());
+            }
         }
         Err(e) => log(format_args!("could not open the window: {e:#}")),
     }
