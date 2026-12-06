@@ -277,6 +277,53 @@ pub struct SystemSearchResult {
     pub statics: Vec<Static>,
 }
 
+/// An NPC station matched by name, with the system it is in: enough to show it and to set
+/// it as a destination.
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+#[ts(export)]
+pub struct StationSearchResult {
+    pub id: i64,
+    pub name: String,
+    pub solar_system_id: i64,
+    pub system_name: String,
+    pub security: f64,
+    pub region: String,
+}
+
+/// The SDE's stations named like `q`. Every word has to be in the name, in any order, so
+/// `jita navy` finds the trade hub without anyone typing the moon. Names that start with
+/// the query rank first, then shorter names, then alphabetical. Nothing for a query under
+/// two characters.
+pub async fn search_stations_named(db: &PgPool, q: &str) -> Result<Vec<StationSearchResult>> {
+    let q = q.trim();
+    if q.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let words: Vec<String> = q.split_whitespace().map(|w| format!("%{w}%")).collect();
+    let prefix = format!("{q}%");
+    let rows = sqlx::query_as!(
+        StationSearchResult,
+        r#"
+        select st.id              as "id!",
+               st.name            as "name!",
+               st.solar_system_id as "solar_system_id!",
+               s.name             as "system_name!",
+               s.security_status  as "security!",
+               r.name             as "region!"
+        from stations st
+        join solar_systems s on s.id = st.solar_system_id
+        join regions r on r.id = s.region_id
+        where st.name ilike all($1)
+        order by (st.name ilike $2) desc, length(st.name), st.name
+        limit 20"#,
+        &words,
+        prefix,
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows)
+}
+
 /// Display data for a set of solar systems, in the shape every picker renders.
 pub async fn systems_for(db: &PgPool, ids: &[i64]) -> Result<Vec<SystemSearchResult>> {
     let rows = sqlx::query!(
