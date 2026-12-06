@@ -2,6 +2,14 @@
 	// What has died in the chain lately: whether anything is hunting here, and whether it was
 	// worth anything.
 	import FilterIcon from '@lucide/svelte/icons/list-filter';
+	import {
+		zkillboardAllianceUrl,
+		zkillboardCharacterUrl,
+		zkillboardCorporationUrl,
+		zkillboardKillUrl,
+		zkillboardShipUrl,
+		zkillboardSystemUrl,
+	} from '$lib/map/external-links';
 	import { solarSystemId, toSearchResult } from '$lib/map/system';
 	import type { KillmailScope } from '$lib/api/types/KillmailScope';
 
@@ -10,6 +18,7 @@
 	import { q } from '$lib/api/queries';
 	import { KILLMAIL_FILTERS } from '$lib/map/killmails';
 	import { ticking } from '$lib/now.svelte';
+	import type { KillParty } from '$lib/api/types/KillParty';
 	import type { MapKillmail } from '$lib/api/types/MapKillmail';
 	import type { SystemSearchResult } from '$lib/api/types/SystemSearchResult';
 	import ClassBadge from '$lib/components/ClassBadge.svelte';
@@ -85,8 +94,52 @@
 		else clearHover(map);
 	}
 
-	const zkill = (id: number) => `https://zkillboard.com/kill/${id}/`;
+	/** Everything on a row that goes to zKillboard opens beside the map, not over it. */
+	const LINK = { target: '_blank', rel: 'noopener' } as const;
+
+	/** The page of whoever the pilot flies for: the alliance first, as the row names it. */
+	function orgUrl(party: KillParty): string | null {
+		if (party.alliance_id) return zkillboardAllianceUrl(party.alliance_id);
+		if (party.corporation_id) return zkillboardCorporationUrl(party.corporation_id);
+		return null;
+	}
 </script>
+
+<!-- Who a pilot flies for: the alliance when there is one, else the corporation. A ticker
+     while the card is narrow, the whole name once there is room for it. -->
+{#snippet org(party: KillParty, testid: string)}
+	{@const href = orgUrl(party)}
+	{@const ticker = party.alliance_ticker ?? party.corporation_ticker}
+	{@const name = party.alliance_name ?? party.corporation_name}
+	{#if href && ticker}
+		<a
+			class={cn(
+				'min-w-0 truncate font-mono text-[10px] text-muted-foreground hover:underline',
+				name && '@min-[1000px]:hidden',
+			)}
+			{href}
+			data-testid={testid}
+			{...LINK}
+		>
+			[{ticker}]
+		</a>
+	{/if}
+	{#if href && name}
+		<Hint text={partyOrg(party)} clippedOnly focusable={false}>
+			{#snippet child({ props })}
+				<a
+					class="hidden min-w-0 shrink-[20] truncate text-[10px] text-muted-foreground hover:underline @min-[1000px]:inline"
+					{href}
+					data-testid="{testid}-name"
+					{...LINK}
+					{...props}
+				>
+					{name}
+				</a>
+			{/snippet}
+		</Hint>
+	{/if}
+{/snippet}
 
 <MapPanel testid="killmails-card">
 	<MapPanelHeader>
@@ -145,52 +198,87 @@
 				{#each kills as kill (kill.id)}
 					{@const alias = aliasOf(kill)}
 					{#snippet row()}
+						<!-- Every name is a link to its own page on zKillboard, and every one of them
+						     truncates: what does not fit is cut short, never pushed out of the card.
+						     What is shown grows with the card, not the window. -->
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<div
-							class="flex items-center gap-2 border-b border-border/30 px-3 py-1 text-xs last:border-b-0 hover:bg-muted/30"
+							class="flex min-w-0 items-center gap-2 border-b border-border/30 px-3 py-1 text-xs last:border-b-0 hover:bg-muted/30"
 							data-testid="killmail-row"
 							data-kill={kill.id}
 							onmouseenter={() => hover(kill, true)}
 							onmouseleave={() => hover(kill, false)}
 						>
-							<Tooltip.Root>
-								<Tooltip.Trigger class="flex shrink-0 items-center gap-1">
-									{#if kill.victim.ship_type_id}
-										<EveImage kind="type" id={kill.victim.ship_type_id} class="size-5 rounded" />
-									{/if}
-									{#if kill.victim.character_id}
-										<EveImage
-											kind="character"
-											id={kill.victim.character_id}
-											class="size-5 rounded"
-										/>
-									{/if}
-								</Tooltip.Trigger>
-								<Tooltip.Content class="flex flex-col gap-0.5">
-									<span>{partyName(kill.victim)}</span>
-									<span class="text-muted-foreground">
-										lost {kill.victim.ship_name ?? 'a ship'}
-									</span>
-									{#if partyOrg(kill.victim)}
-										<span class="text-muted-foreground">{partyOrg(kill.victim)}</span>
-									{/if}
-								</Tooltip.Content>
-							</Tooltip.Root>
+							<span class="flex shrink-0 items-center gap-1">
+								{#if kill.victim.ship_type_id}
+									<Hint text={`Lost ${kill.victim.ship_name ?? 'a ship'}: open the kill`} label>
+										{#snippet child({ props })}
+											<a href={zkillboardKillUrl(kill.id)} {...LINK} {...props}>
+												<EveImage
+													kind="type"
+													id={kill.victim.ship_type_id!}
+													class="size-5 rounded"
+												/>
+											</a>
+										{/snippet}
+									</Hint>
+								{/if}
+								{#if kill.victim.character_id}
+									<Hint text={partyName(kill.victim)} label>
+										{#snippet child({ props })}
+											<a
+												href={zkillboardCharacterUrl(kill.victim.character_id!)}
+												{...LINK}
+												{...props}
+											>
+												<EveImage
+													kind="character"
+													id={kill.victim.character_id!}
+													class="size-5 rounded"
+												/>
+											</a>
+										{/snippet}
+									</Hint>
+								{/if}
+							</span>
 
-							<Hint text={kill.victim.ship_name ?? ''} clippedOnly focusable={false}>
-								{#snippet child({ props })}
-									<span class="min-w-0 flex-1 truncate" {...props}>
-										{kill.victim.ship_name ?? 'Unknown ship'}
-										{#if kill.victim.alliance_ticker ?? kill.victim.corporation_ticker}
-											<span class="font-mono text-[10px] text-muted-foreground">
-												[{kill.victim.alliance_ticker ?? kill.victim.corporation_ticker}]
-											</span>
-										{/if}
-									</span>
-								{/snippet}
-							</Hint>
+							<!-- Who died: the ship is the kill, the pilot and the flag are their own. -->
+							<span
+								class="flex min-w-0 flex-[3] items-baseline gap-1.5"
+								data-testid="killmail-victim-block"
+							>
+								<Hint text={kill.victim.ship_name ?? ''} clippedOnly focusable={false}>
+									{#snippet child({ props })}
+										<a
+											class="min-w-0 truncate hover:underline"
+											href={zkillboardKillUrl(kill.id)}
+											data-testid="killmail-victim"
+											{...LINK}
+											{...props}
+										>
+											{kill.victim.ship_name ?? 'Unknown ship'}
+										</a>
+									{/snippet}
+								</Hint>
+								{#if kill.victim.character_id && kill.victim.character_name}
+									<Hint text={kill.victim.character_name} clippedOnly focusable={false}>
+										{#snippet child({ props })}
+											<a
+												class="hidden min-w-0 shrink-[20] truncate text-muted-foreground hover:underline @min-[620px]:inline"
+												href={zkillboardCharacterUrl(kill.victim.character_id!)}
+												data-testid="killmail-victim-pilot"
+												{...LINK}
+												{...props}
+											>
+												{kill.victim.character_name}
+											</a>
+										{/snippet}
+									</Hint>
+								{/if}
+								{@render org(kill.victim, 'killmail-victim-org')}
+							</span>
 
-							<span class="flex min-w-0 flex-1 items-center gap-1.5">
+							<span class="flex min-w-0 flex-[2] items-center gap-1.5">
 								<ClassBadge
 									classId={kill.wormhole_class_id === null ? null : Number(kill.wormhole_class_id)}
 									security={kill.security_status}
@@ -198,61 +286,108 @@
 								/>
 								<Hint text={`${kill.system_name} · ${kill.region}`} clippedOnly focusable={false}>
 									{#snippet child({ props })}
-										<span class="min-w-0 truncate" {...props}>
+										<a
+											class="min-w-0 truncate hover:underline"
+											href={zkillboardSystemUrl(kill.solar_system_id)}
+											data-testid="killmail-system"
+											{...LINK}
+											{...props}
+										>
 											{#if alias}<span class="font-medium">{alias}</span> ·
 											{/if}{kill.system_name}
-										</span>
+										</a>
 									{/snippet}
 								</Hint>
+								<span
+									class="hidden min-w-0 truncate text-[10px] text-muted-foreground/60 @min-[1000px]:inline"
+									data-testid="killmail-region"
+								>
+									{kill.region}
+								</span>
 							</span>
 
 							<!-- Who did it. The icon and the count are min-content and left-aligned, so
 								     every row lines up on the icon rather than on a number whose width
-								     depends on how many attackers there were. -->
-							<Tooltip.Root>
-								<Tooltip.Trigger
-									class="flex min-w-0 shrink-0 items-center gap-1.5 @min-[620px]:w-40 @min-[760px]:w-56"
-								>
-									{#if kill.final_blow.ship_type_id}
-										<EveImage
-											kind="type"
-											id={kill.final_blow.ship_type_id}
-											class="size-4 shrink-0 rounded"
-										/>
-									{/if}
+								     depends on how many attackers there were. The column is a fixed width
+								     at each size, so the names line up down the card and are cut inside it. -->
+							<span
+								class="flex min-w-0 shrink-0 items-center gap-1.5 @min-[620px]:w-40 @min-[760px]:w-56 @min-[1000px]:w-80 @min-[1300px]:w-[28rem]"
+								data-testid="killmail-aggressor-block"
+							>
+								<Tooltip.Root>
+									<Tooltip.Trigger class="flex shrink-0 items-center gap-1.5">
+										{#if kill.final_blow.ship_type_id}
+											<EveImage
+												kind="type"
+												id={kill.final_blow.ship_type_id}
+												class="size-4 shrink-0 rounded"
+											/>
+										{/if}
+										<span
+											class={cn(
+												'w-[3ch] shrink-0 text-left font-mono text-[10px] tabular-nums',
+												crowdTone(kill),
+											)}
+											data-testid="killmail-attackers"
+										>
+											{kill.attacker_count}
+										</span>
+									</Tooltip.Trigger>
+									<Tooltip.Content class="flex flex-col gap-0.5">
+										<span>{crowdLabel(kill)}</span>
+										{#if !kill.is_npc}
+											<span class="text-muted-foreground">
+												Final blow: {partyName(kill.final_blow)}
+												{#if kill.final_blow.ship_name}({kill.final_blow.ship_name}){/if}
+											</span>
+											{#if partyOrg(kill.final_blow)}
+												<span class="text-muted-foreground">{partyOrg(kill.final_blow)}</span>
+											{/if}
+										{/if}
+									</Tooltip.Content>
+								</Tooltip.Root>
+								<!-- Only where the card is wide enough to say it without crowding. -->
+								{#if kill.final_blow.ship_type_id && kill.final_blow.ship_name}
+									<Hint text={kill.final_blow.ship_name} clippedOnly focusable={false}>
+										{#snippet child({ props })}
+											<a
+												class="hidden min-w-0 truncate text-[10px] hover:underline @min-[1300px]:inline"
+												href={zkillboardShipUrl(kill.final_blow.ship_type_id!)}
+												data-testid="killmail-aggressor-ship"
+												{...LINK}
+												{...props}
+											>
+												{kill.final_blow.ship_name}
+											</a>
+										{/snippet}
+									</Hint>
+								{/if}
+								{#if kill.final_blow.character_id && kill.final_blow.character_name}
+									<Hint text={kill.final_blow.character_name} clippedOnly focusable={false}>
+										{#snippet child({ props })}
+											<a
+												class="hidden min-w-0 shrink-[20] truncate text-[10px] text-muted-foreground hover:underline @min-[620px]:inline"
+												href={zkillboardCharacterUrl(kill.final_blow.character_id!)}
+												data-testid="killmail-aggressor"
+												{...LINK}
+												{...props}
+											>
+												{kill.final_blow.character_name}
+											</a>
+										{/snippet}
+									</Hint>
+								{:else}
 									<span
-										class={cn('shrink-0 font-mono text-[10px] tabular-nums', crowdTone(kill))}
-										data-testid="killmail-attackers"
-									>
-										{kill.attacker_count}
-									</span>
-									<!-- Only where the card is wide enough to say it without crowding. -->
-									<span
-										class="hidden min-w-0 truncate text-left text-[10px] text-muted-foreground @min-[620px]:inline"
+										class="hidden min-w-0 truncate text-[10px] text-muted-foreground @min-[620px]:inline"
 										data-testid="killmail-aggressor"
 									>
-										{kill.final_blow.character_name ?? (kill.is_npc ? 'NPCs' : 'Unknown')}
+										{kill.is_npc ? 'NPCs' : 'Unknown'}
 									</span>
-									<span
-										class="hidden min-w-0 truncate text-left font-mono text-[10px] text-muted-foreground/60 @min-[760px]:inline"
-										data-testid="killmail-aggressor-org"
-									>
-										{kill.final_blow.alliance_ticker ?? kill.final_blow.corporation_ticker ?? ''}
-									</span>
-								</Tooltip.Trigger>
-								<Tooltip.Content class="flex flex-col gap-0.5">
-									<span>{crowdLabel(kill)}</span>
-									{#if !kill.is_npc}
-										<span class="text-muted-foreground">
-											Final blow: {partyName(kill.final_blow)}
-											{#if kill.final_blow.ship_name}({kill.final_blow.ship_name}){/if}
-										</span>
-										{#if partyOrg(kill.final_blow)}
-											<span class="text-muted-foreground">{partyOrg(kill.final_blow)}</span>
-										{/if}
-									{/if}
-								</Tooltip.Content>
-							</Tooltip.Root>
+								{/if}
+								<span class="hidden min-w-0 items-baseline @min-[760px]:flex">
+									{@render org(kill.final_blow, 'killmail-aggressor-org')}
+								</span>
+							</span>
 
 							<Hint text={'Open on zKillboard'}>
 								{#snippet child({ props })}
@@ -261,10 +396,9 @@
 											'hidden w-14 shrink-0 text-right font-mono text-[10px] tabular-nums hover:underline @min-[380px]:inline',
 											ISK_TONE[iskSeverity(kill.total_value)],
 										)}
-										href={zkill(kill.id)}
-										target="_blank"
-										rel="noopener"
+										href={zkillboardKillUrl(kill.id)}
 										data-testid="killmail-value"
+										{...LINK}
 										{...props}
 									>
 										{formatIsk(kill.total_value) ?? '--'}
@@ -272,12 +406,14 @@
 								{/snippet}
 							</Hint>
 
-							<span
-								class="hidden w-14 shrink-0 text-right font-mono text-[10px] whitespace-nowrap text-muted-foreground/60 @min-[480px]:inline"
+							<a
+								class="hidden w-14 shrink-0 text-right font-mono text-[10px] whitespace-nowrap text-muted-foreground/60 hover:underline @min-[480px]:inline"
+								href={zkillboardKillUrl(kill.id)}
 								data-testid="killmail-age"
+								{...LINK}
 							>
 								{timeAgo(kill.time, now)}
-							</span>
+							</a>
 							<SystemMenuButton name={kill.system_name} class="shrink-0" />
 						</div>
 					{/snippet}

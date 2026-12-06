@@ -71,6 +71,15 @@ test('recent kills in mapped systems are listed, and nothing else is', async ({ 
 	// Over a billion, so it is called out rather than sitting in the muted column.
 	await expect(recent.getByTestId('killmail-value')).toHaveText('2.4B');
 	await expect(recent.getByTestId('killmail-value')).toHaveClass(/amber/);
+	// The victim opens the kill on zKillboard, the system its board there.
+	await expect(recent.getByTestId('killmail-victim')).toHaveAttribute(
+		'href',
+		`https://zkillboard.com/kill/${RECENT}/`,
+	);
+	await expect(recent.getByTestId('killmail-system')).toHaveAttribute(
+		'href',
+		`https://zkillboard.com/system/${J122515}/`,
+	);
 
 	await expect(card.locator(`[data-kill="${OLD}"]`)).toHaveCount(0);
 	await expect(card.locator(`[data-kill="${ELSEWHERE}"]`)).toHaveCount(0);
@@ -272,7 +281,119 @@ test('a wide card names the aggressor, a narrow one keeps the count', async ({ p
 
 	await page.setViewportSize({ width: 1600, height: 720 });
 	await expect(row.getByTestId('killmail-aggressor')).toHaveText('Zvi Sarok');
-	await expect(row.getByTestId('killmail-aggressor-org')).toHaveText('HKC');
+	await expect(row.getByTestId('killmail-aggressor-org')).toHaveText('[HKC]');
+	// Each of them is its own page on zKillboard.
+	await expect(row.getByTestId('killmail-aggressor')).toHaveAttribute(
+		'href',
+		`https://zkillboard.com/character/${HUNTER}/`,
+	);
+	await expect(row.getByTestId('killmail-aggressor-org')).toHaveAttribute(
+		'href',
+		`https://zkillboard.com/alliance/${HUNTER_ALLIANCE}/`,
+	);
+
+	await api.delete(`/api/maps/${mapId}`);
+});
+
+const PREY = 900000111;
+const PREY_CORP = 900000112;
+const PREY_ALLIANCE = 900000113;
+
+test('nothing on a row leaves the card, however long the names or narrow the card', async ({
+	page,
+	api,
+}) => {
+	const mapId = await createMap(api, 'E2E Long Names');
+	await addSystem(api, mapId, J122515, { x: 200 });
+	// As long as the game lets a name be: 37 for a pilot, 50 for a corporation or alliance.
+	await seedAggressor({
+		characterId: HUNTER,
+		name: 'Maximilian Wolfeschlegelsteinhausen Jr',
+		corporationId: HUNTER_CORP,
+		corporationName: 'The Extraordinarily Long Winded Hunting Company Ltd',
+		corporationTicker: 'WWWWW',
+		allianceId: HUNTER_ALLIANCE,
+		allianceName: 'Confederation Of Extraordinarily Long Winded Names',
+		allianceTicker: 'WWWWW',
+	});
+	await seedAggressor({
+		characterId: PREY,
+		name: 'Bartholomew Featherstonehaugh-Smythe I',
+		corporationId: PREY_CORP,
+		corporationName: 'Wandering Merchants Of The Outer Passage Mutual Co',
+		corporationTicker: 'MMMMM',
+		allianceId: PREY_ALLIANCE,
+		allianceName: 'United Wandering Merchants Of The Outer Passage Co',
+		allianceTicker: 'MMMMM',
+	});
+	await seedKillmail({
+		id: RECENT,
+		solarSystemId: J122515,
+		minutesAgo: 5,
+		victimShipTypeId: LOKI,
+		victimCharacterId: PREY,
+		victimCorporationId: PREY_CORP,
+		victimAllianceId: PREY_ALLIANCE,
+		totalValue: 2_400_000_000,
+		attackerCount: 255,
+		finalBlowShipTypeId: SLASHER,
+		finalBlowCharacterId: HUNTER,
+		finalBlowCorporationId: HUNTER_CORP,
+		finalBlowAllianceId: HUNTER_ALLIANCE,
+	});
+
+	await gotoApp(page, `/maps/${mapId}`);
+	const row = page.locator(`[data-kill="${RECENT}"]`);
+	await expect(row).toBeVisible();
+
+	// The card's width follows the window through the panel grid, so a sweep of windows is
+	// a sweep of cards, across every breakpoint the row has.
+	const seen = new Set<number>();
+	for (const width of [
+		360, 420, 520, 640, 800, 1023, 1024, 1100, 1280, 1535, 1536, 1920, 2560, 3440,
+	]) {
+		await page.setViewportSize({ width, height: 800 });
+		await expect(row).toBeVisible();
+		const report = await row.evaluate((el) => {
+			const box = el.getBoundingClientRect();
+			const out: string[] = [];
+			for (const child of el.querySelectorAll<HTMLElement>('*')) {
+				// What sits inside a truncated name is cut by it, wherever its own box ends.
+				if (child.parentElement?.closest('.truncate')) continue;
+				const r = child.getBoundingClientRect();
+				if (r.width === 0) continue;
+				if (r.right > box.right + 0.5 || r.left < box.left - 0.5) {
+					out.push(`${child.dataset.testid ?? child.tagName} ${r.left}-${r.right}`);
+				}
+			}
+			const card = el.closest<HTMLElement>('[data-testid="killmails-card"]')!;
+			const cardBox = card.getBoundingClientRect();
+			if (box.right > cardBox.right + 0.5)
+				out.push(`row past the card by ${box.right - cardBox.right}`);
+			if (el.scrollWidth > el.clientWidth)
+				out.push(`row scrolls ${el.scrollWidth} > ${el.clientWidth}`);
+			return { width: Math.round(box.width), out };
+		});
+		expect(report.out, `window ${width}, row ${report.width}`).toEqual([]);
+		seen.add(report.width);
+	}
+	// The sweep means nothing if the card never changed size.
+	expect(seen.size).toBeGreaterThan(4);
+
+	// With room, the names are spelled out, and each goes to its own page.
+	await page.setViewportSize({ width: 3440, height: 800 });
+	await expect(row.getByTestId('killmail-victim-pilot')).toHaveAttribute(
+		'href',
+		`https://zkillboard.com/character/${PREY}/`,
+	);
+	await expect(row.getByTestId('killmail-victim-org-name')).toHaveText(
+		'United Wandering Merchants Of The Outer Passage Co',
+	);
+	await expect(row.getByTestId('killmail-victim-org-name')).toHaveAttribute(
+		'href',
+		`https://zkillboard.com/alliance/${PREY_ALLIANCE}/`,
+	);
+	await expect(row.getByTestId('killmail-aggressor-org-name')).toBeVisible();
 
 	await api.delete(`/api/maps/${mapId}`);
 });
