@@ -162,7 +162,7 @@ pub(crate) struct DesktopApp {
     update_note: Option<String>,
     /// Held so they keep running.
     tasks: Vec<Task<()>>,
-    _subscriptions: Vec<Subscription>,
+    subscriptions: Vec<Subscription>,
 }
 
 /// Which tab of the map the next refresh reads.
@@ -262,7 +262,7 @@ impl DesktopApp {
             updater: Updater::Idle,
             update_note: None,
             tasks: Vec::new(),
-            _subscriptions: subscriptions,
+            subscriptions,
         };
         this.note_problems(config_problem, refused);
         this.sync_quick(cx);
@@ -869,6 +869,23 @@ impl DesktopApp {
             names.sort();
         }
         names
+    }
+
+    /// Take a main window opened around the app while it was running in the tray. What
+    /// listens through a window listened through the one that closed, so it is set up
+    /// again on this one.
+    pub(crate) fn adopt(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(type_search) = self.sigs.read(cx).search.clone() else {
+            return;
+        };
+        self.subscriptions =
+            Self::subscribe(&self.chatlog_dir, &type_search, &self.sigs, window, cx);
+    }
+
+    fn toggle_start_minimized(&mut self, cx: &mut Context<'_, Self>) {
+        self.config.start_minimized = !self.config.start_minimized;
+        self.save();
+        cx.notify();
     }
 
     fn toggle_copy_on_jump(&mut self, cx: &mut Context<'_, Self>) {

@@ -56,8 +56,25 @@ pub(crate) fn group_for_category(category_id: i64) -> &'static str {
     }
 }
 
+/// Probe scanner groups that are not signatures. Combat probes list ships, structures,
+/// drones and deployables in the same window, with scan ids of the same shape, and only
+/// the group column tells them apart. A reject list, since a localized client names its
+/// groups in its own language and the translations do not cover them: an unknown group is
+/// kept.
+const NON_SIGNATURE_GROUPS: [&str; 9] = [
+    "ship",
+    "structure",
+    "drone",
+    "deployable",
+    "charge",
+    "starbase",
+    "celestial",
+    "entity",
+    "fighter",
+];
+
 /// Tab-separated rows of `id, scan group, category, type, signal, distance`. Rows under four
-/// columns or without a seven-character id are skipped. A wormhole's type never comes from
+/// columns, without a seven-character id or of a group that is no signature are skipped. A wormhole's type never comes from
 /// a paste: the scanner only says "Unstable Wormhole", so the pilot picks it.
 pub(crate) fn parse(text: &str, catalog: &SignatureCatalog) -> Vec<PastedSignature> {
     let names = names();
@@ -65,6 +82,9 @@ pub(crate) fn parse(text: &str, catalog: &SignatureCatalog) -> Vec<PastedSignatu
     for line in text.split('\n') {
         let cols: Vec<&str> = line.split('\t').collect();
         if cols.len() < 4 {
+            continue;
+        }
+        if NON_SIGNATURE_GROUPS.contains(&cols[1].trim().to_lowercase().as_str()) {
             continue;
         }
         let sid = cols[0].trim();
@@ -227,6 +247,47 @@ mod tests {
                 row("DEF-456", Some("data"), Some(20), None),
                 row("GHI-789", Some("relic"), Some(30), None),
             ]
+        );
+    }
+
+    #[test]
+    fn keeps_only_the_signatures_from_a_combat_probe_paste() {
+        let paste = [
+            "DTB-020\tCosmic Signature\t\t\t5.3%\t7.55 AU",
+            "GQF-170\tDrone\t\t\t13.7%\t8.70 AU",
+            "LWJ-023\tShip\t\t\t2.7%\t10.00 AU",
+            "NSR-149\tShip\t\t\t17.6%\t1.53 AU",
+            "RXX-515\tCosmic Signature\t\t\t19.3%\t1.88 AU",
+            "SOH-202\tShip\tCarrier\tNidhoggur\t77.4%\t10.51 AU",
+            "VPP-145\tDrone\t\t\t13.7%\t9.03 AU",
+            "YEN-272\tShip\t\t\t3.4%\t2.31 AU",
+        ]
+        .join("\n");
+        assert_eq!(
+            parse(&paste, &catalog()),
+            vec![
+                row("DTB-020", None, None, None),
+                row("RXX-515", None, None, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn drops_structures_and_deployables_too() {
+        let paste = [
+            "GHI-789\tStructure\tUpwell Palatine Keepstar\tKeepstar\t100%\t1.2 AU",
+            "MNO-345\tDeployable\tMobile Depot\tMobile Depot\t100%\t30 km",
+        ]
+        .join("\n");
+        assert_eq!(parse(&paste, &catalog()), vec![]);
+    }
+
+    #[test]
+    fn keeps_a_row_whose_group_it_does_not_recognise() {
+        let paste = "PQR-678\tKosmische Signatur\t\t\t0%\t6.51 AU";
+        assert_eq!(
+            parse(paste, &catalog()),
+            vec![row("PQR-678", None, None, None)]
         );
     }
 
