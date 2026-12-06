@@ -390,6 +390,7 @@ mod tests {
             position_x: 0.0,
             position_y: 0.0,
             statics: Vec::new(),
+            is_home: false,
         }
     }
 
@@ -478,6 +479,7 @@ mod tests {
                 name: "J100001".into(),
                 security: -1.0,
                 wormhole_class_id: Some(self.class),
+                region: String::new(),
             }))
         }
 

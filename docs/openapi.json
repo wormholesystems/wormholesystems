@@ -6542,6 +6542,52 @@
         ]
       }
     },
+    "/api/stations/search": {
+      "get": {
+        "tags": [
+          "reference"
+        ],
+        "summary": "`GET /api/stations/search?q=`, search the SDE's NPC stations by name. Every word of the\nquery has to be in the name. Returns nothing for queries under 2 chars.",
+        "operationId": "search_stations",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "What to look for; at least two characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StationSearchResult"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/systems/resolve": {
       "get": {
         "tags": [
@@ -12406,6 +12452,41 @@
           "solar_system_id": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "StationSearchResult": {
+        "type": "object",
+        "description": "An NPC station matched by name, with the system it is in: enough to show it and to set\nit as a destination.",
+        "required": [
+          "id",
+          "name",
+          "solar_system_id",
+          "system_name",
+          "security",
+          "region"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "security": {
+            "type": "number",
+            "format": "double"
+          },
+          "solar_system_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "system_name": {
+            "type": "string"
           }
         }
       },

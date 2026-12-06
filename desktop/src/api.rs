@@ -134,6 +134,9 @@ pub(crate) struct PlacedSystem {
     pub position_y: f64,
     #[serde(default)]
     pub statics: Vec<Static>,
+    /// One of the map's homes.
+    #[serde(default)]
+    pub is_home: bool,
 }
 
 /// A wormhole a system always has.
@@ -347,12 +350,30 @@ pub(crate) struct StatusChange {
 }
 
 /// A system looked up by name, for one the map does not have yet.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub(crate) struct SystemHit {
     pub id: i64,
     pub name: String,
     pub security: f64,
     pub wormhole_class_id: Option<i64>,
+    #[serde(default)]
+    pub region: String,
+}
+
+/// A station found by name, with the system it is in.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub(crate) struct StationHit {
+    pub id: i64,
+    pub name: String,
+    pub system_name: String,
+    pub security: f64,
+}
+
+/// One of the account's characters, as the server lists them.
+#[derive(Debug, Clone, Deserialize)]
+struct CharacterRef {
+    character_id: i64,
+    name: String,
 }
 
 /// The per-user map settings the app follows.
@@ -683,17 +704,59 @@ impl Client {
         Ok(list.into_iter().map(|i| i.solar_system_id).collect())
     }
 
-    /// The system called exactly `name`, ignoring case.
-    pub(crate) fn find_system(&self, name: &str) -> Result<Option<SystemHit>> {
-        let hits: Vec<SystemHit> = self
-            .agent
-            .get(&self.url("/api/systems/search"))
-            .query("q", name)
+    fn search<T: serde::de::DeserializeOwned>(&self, path: &str, q: &str) -> Result<T> {
+        self.agent
+            .get(&self.url(path))
+            .query("q", q)
             .header("Authorization", &format!("Bearer {}", self.token))
             .call()
             .with_context(|| format!("could not reach {}", self.base))
-            .and_then(|r| Self::read("/api/systems/search", r))?;
+            .and_then(|r| Self::read(path, r))
+    }
+
+    /// The systems named like `q`, best match first.
+    pub(crate) fn search_systems(&self, q: &str) -> Result<Vec<SystemHit>> {
+        self.search("/api/systems/search", q)
+    }
+
+    /// The stations whose name holds every word of `q`.
+    pub(crate) fn search_stations(&self, q: &str) -> Result<Vec<StationHit>> {
+        self.search("/api/stations/search", q)
+    }
+
+    /// The system called exactly `name`, ignoring case.
+    pub(crate) fn find_system(&self, name: &str) -> Result<Option<SystemHit>> {
+        let hits = self.search_systems(name)?;
         Ok(hits.into_iter().find(|h| h.name.eq_ignore_ascii_case(name)))
+    }
+
+    /// Point the autopilot of `character` at a system or station, or of every character
+    /// that is online when there is no telling which one is flying.
+    pub(crate) fn set_destination(
+        &self,
+        character: Option<&str>,
+        destination_id: i64,
+        route: crate::destination::Route,
+    ) -> Result<()> {
+        let mut body = serde_json::json!({
+            "destination_id": destination_id,
+            "clear_other_waypoints": route == crate::destination::Route::Replace,
+        });
+        let path = match character {
+            Some(name) => {
+                let mine: Vec<CharacterRef> = self.get("/api/me/characters")?;
+                let id = mine
+                    .iter()
+                    .find(|c| c.name.eq_ignore_ascii_case(name))
+                    .map(|c| c.character_id)
+                    .ok_or_else(|| anyhow!("{name} is not on this account"))?;
+                body["character_id"] = id.into();
+                "/api/waypoints"
+            }
+            None => "/api/waypoints/all",
+        };
+        self.post::<serde_json::Value>(path, &body)?;
+        Ok(())
     }
 
     /// Tell the server which characters' jumps this app maps onto `map_id`, so the website
@@ -857,6 +920,7 @@ mod tests {
             position_x: 0.0,
             position_y: 0.0,
             statics: Vec::new(),
+            is_home: false,
         }
     }
 

@@ -21,6 +21,7 @@ pub(crate) enum Action {
     DeleteMissing,
     ToggleOverlay,
     SetAlias,
+    Destination,
     CopyBookmark,
     MassReduced,
     MassCritical,
@@ -30,11 +31,12 @@ pub(crate) enum Action {
 }
 
 impl Action {
-    pub(crate) const ALL: [Action; 10] = [
+    pub(crate) const ALL: [Action; 11] = [
         Action::PasteScan,
         Action::DeleteMissing,
         Action::ToggleOverlay,
         Action::SetAlias,
+        Action::Destination,
         Action::CopyBookmark,
         Action::MassReduced,
         Action::MassCritical,
@@ -43,12 +45,34 @@ impl Action {
         Action::LifeStable,
     ];
 
+    /// What the action is called in the settings file and on the command line.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Action::PasteScan => "paste_scan",
+            Action::DeleteMissing => "delete_missing",
+            Action::ToggleOverlay => "toggle_overlay",
+            Action::SetAlias => "set_alias",
+            Action::Destination => "destination",
+            Action::CopyBookmark => "copy_bookmark",
+            Action::MassReduced => "mass_reduced",
+            Action::MassCritical => "mass_critical",
+            Action::MassStable => "mass_stable",
+            Action::Eol => "eol",
+            Action::LifeStable => "life_stable",
+        }
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Action> {
+        Action::ALL.into_iter().find(|action| action.name() == name)
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Action::PasteScan => "Paste the scan in the clipboard",
             Action::DeleteMissing => "Delete what the scan no longer sees",
             Action::ToggleOverlay => "Show or hide the overlay",
             Action::SetAlias => "Name the system you are in",
+            Action::Destination => "Search for a destination",
             Action::CopyBookmark => "Copy the bookmark again",
             Action::MassReduced => "Mass reduced",
             Action::MassCritical => "Mass critical",
@@ -73,6 +97,7 @@ impl Action {
             | Action::DeleteMissing
             | Action::ToggleOverlay
             | Action::SetAlias
+            | Action::Destination
             | Action::CopyBookmark => None,
             Action::MassReduced => Some(mass(MassStatus::Reduced)),
             Action::MassCritical => Some(mass(MassStatus::Critical)),
@@ -89,6 +114,7 @@ impl Action {
             (Action::DeleteMissing, "control+alt+KeyD"),
             (Action::ToggleOverlay, "control+alt+KeyO"),
             (Action::SetAlias, "control+alt+KeyA"),
+            (Action::Destination, "control+alt+KeyF"),
             (Action::CopyBookmark, "control+alt+KeyB"),
             (Action::MassReduced, "control+alt+KeyR"),
             (Action::MassCritical, "control+alt+KeyC"),

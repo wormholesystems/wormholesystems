@@ -12,7 +12,10 @@ use utoipa_axum::routes;
 use super::extract::require_actor;
 use super::{ApiError, ApiResult};
 use crate::app::AppState;
-use crate::maps::view::{SystemSearchResult, search_systems_named, systems_for};
+use crate::maps::view::{
+    StationSearchResult, SystemSearchResult, search_stations_named, search_systems_named,
+    systems_for,
+};
 use crate::maps::{EffectModifier, GridConfig};
 
 /// One organisation in a system's threat top list.
@@ -40,6 +43,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(grid_config))
         .routes(routes!(effect_modifiers))
         .routes(routes!(search_systems))
+        .routes(routes!(search_stations))
         .routes(routes!(resolve_systems))
         .routes(routes!(routing_graph))
         .routes(routes!(threat_analysis))
@@ -207,6 +211,24 @@ pub async fn search_systems(
 ) -> ApiResult<Vec<SystemSearchResult>> {
     require_actor(&state.db, &creds).await?;
     Ok(Json(search_systems_named(&state.db, &query.q).await?))
+}
+
+/// `GET /api/stations/search?q=`, search the SDE's NPC stations by name. Every word of the
+/// query has to be in the name. Returns nothing for queries under 2 chars.
+#[utoipa::path(
+    get,
+    path = "/api/stations/search",
+    tag = "reference",
+    params(SearchQuery),
+    responses((status = 200, body = Vec<StationSearchResult>, description = "OK"), super::AuthedErrors),
+)]
+pub async fn search_stations(
+    State(state): State<AppState>,
+    creds: Credentials,
+    Query(query): Query<SearchQuery>,
+) -> ApiResult<Vec<StationSearchResult>> {
+    require_actor(&state.db, &creds).await?;
+    Ok(Json(search_stations_named(&state.db, &query.q).await?))
 }
 
 /// The static half of the routing graph, typed and built once: k-space stargate
