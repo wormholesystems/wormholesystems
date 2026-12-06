@@ -4,8 +4,13 @@ import {
 	dotlanJumpRangeUrl,
 	dotlanRegionMapUrl,
 	dotlanSystemUrl,
+	zkillboardAllianceUrl,
+	zkillboardCharacterUrl,
 	zkillboardConstellationUrl,
+	zkillboardCorporationUrl,
+	zkillboardKillUrl,
 	zkillboardRegionUrl,
+	zkillboardShipUrl,
 	zkillboardSystemUrl,
 } from './external-links';
 
@@ -34,5 +39,13 @@ describe('zkillboard urls', () => {
 			'https://zkillboard.com/constellation/20000020/',
 		);
 		expect(zkillboardRegionUrl(10000002)).toBe('https://zkillboard.com/region/10000002/');
+	});
+
+	it('addresses a kill and whoever was on it by id', () => {
+		expect(zkillboardKillUrl(131313131)).toBe('https://zkillboard.com/kill/131313131/');
+		expect(zkillboardCharacterUrl(95465499)).toBe('https://zkillboard.com/character/95465499/');
+		expect(zkillboardCorporationUrl(98000001)).toBe('https://zkillboard.com/corporation/98000001/');
+		expect(zkillboardAllianceUrl(99000001)).toBe('https://zkillboard.com/alliance/99000001/');
+		expect(zkillboardShipUrl(29990)).toBe('https://zkillboard.com/ship/29990/');
 	});
 });

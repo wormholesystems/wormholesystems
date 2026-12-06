@@ -17,6 +17,8 @@ The **Killmails** panel has four filters:
 
 The filter is yours alone, and you can also change it under **Settings → Display**.
 
-Each kill links out to zKillboard for the full details.
+Everything on a row is a link to zKillboard: the lost ship, the ISK value and the age open the kill, and each pilot, corporation or alliance, the system and the final blow's ship open their own page there.
+
+A narrow panel shows the ship, a ticker and the system. Widen it and the row fills in: pilot names first, then the final blow, then whole corporation and alliance names in place of tickers. A name that does not fit is cut short; hover it to read the rest.
 
 Use the feed to spot a forming gang, confirm a hole is quiet before committing, or keep tabs on a neighbour's activity. For a longer-term read on how dangerous a system is, see [Threat analysis](/documentation/intel/threat-analysis).

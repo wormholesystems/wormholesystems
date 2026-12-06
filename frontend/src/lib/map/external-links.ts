@@ -26,6 +26,27 @@ export function dotlanJumpRangeUrl(name: string): string {
 	return dotlan(`range/Revelation,5/${underscore(name)}`);
 }
 
+export function zkillboardKillUrl(killmailId: number): string {
+	return `https://zkillboard.com/kill/${killmailId}/`;
+}
+
+export function zkillboardCharacterUrl(characterId: number): string {
+	return `https://zkillboard.com/character/${characterId}/`;
+}
+
+export function zkillboardCorporationUrl(corporationId: number): string {
+	return `https://zkillboard.com/corporation/${corporationId}/`;
+}
+
+export function zkillboardAllianceUrl(allianceId: number): string {
+	return `https://zkillboard.com/alliance/${allianceId}/`;
+}
+
+/** Every loss and kill of a hull, by its type. */
+export function zkillboardShipUrl(typeId: number): string {
+	return `https://zkillboard.com/ship/${typeId}/`;
+}
+
 export function zkillboardSystemUrl(solarSystemId: number): string {
 	return `https://zkillboard.com/system/${solarSystemId}/`;
 }
