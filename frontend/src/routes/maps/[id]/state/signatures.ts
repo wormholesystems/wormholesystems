@@ -104,6 +104,16 @@ export class SignaturesApi {
 		});
 	}
 
+	/**
+	 * Bring back what was set aside around a system when it was taken off the map. On the
+	 * tab in view, unless the offer was made on another.
+	 */
+	restoreRemoved(solarSystemId: number, mapId = this.host.mapId) {
+		this.host.run('restoreRemoved', () =>
+			api.restoreRemoved({ map_id: mapId, solar_system_id: solarSystemId }),
+		);
+	}
+
 	unlink(signaturePk: number) {
 		this.host.run('unlinkSignature', () =>
 			api.unlinkSignature({ map_id: this.host.mapId, signature_pk: signaturePk }),

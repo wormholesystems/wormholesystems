@@ -48,6 +48,7 @@
 	import { deletedByPaste, pasteStatus } from '$lib/signatures/paste-diff';
 	import SignatureColumns, { SORT_COLUMNS } from '$lib/components/SignatureColumns.svelte';
 	import SignatureRow from '$lib/components/SignatureRow.svelte';
+	import RemovedOffer from './RemovedOffer.svelte';
 	import SignaturesPastedAt from './SignaturesPastedAt.svelte';
 	import { solarSystemId, systemName } from '$lib/map/system';
 
@@ -473,6 +474,9 @@
 				</p>
 			</div>
 		{:else}
+			{#if canWrite && systemId !== null}
+				<RemovedOffer {map} solarSystemId={systemId} label={targetLabel} />
+			{/if}
 			<SignatureColumns {compact} sort={sort.current} onsort={sort.toggle} />
 
 			{#if creating}

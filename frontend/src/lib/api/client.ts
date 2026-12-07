@@ -50,6 +50,8 @@ import type { PasteSignatures } from './types/PasteSignatures';
 import type { RemoveConnection } from './types/RemoveConnection';
 import type { RemoveConnectionJump } from './types/RemoveConnectionJump';
 import type { RemoveSignature } from './types/RemoveSignature';
+import type { RemovedOffer } from './types/RemovedOffer';
+import type { RestoreRemoved } from './types/RestoreRemoved';
 import type { RemoveSignatures } from './types/RemoveSignatures';
 import type { RemoveSystems } from './types/RemoveSystems';
 import type { RenameTab } from './types/RenameTab';
@@ -460,6 +462,13 @@ export function createApi(
 			post<Signature>(`/api/maps/${cmd.map_id}/signatures/update`, cmd),
 		removeSignaturesBulk: (cmd: RemoveSignatures) =>
 			post<null>(`/api/maps/${cmd.map_id}/signatures/remove-bulk`, cmd),
+		removedOffer: (mapId: number, solarSystemId: number, signal?: AbortSignal) =>
+			get<RemovedOffer | null>(
+				`/api/maps/${mapId}/removed?solar_system_id=${solarSystemId}`,
+				signal,
+			),
+		restoreRemoved: (cmd: RestoreRemoved) =>
+			post<number>(`/api/maps/${cmd.map_id}/removed/restore`, cmd),
 		pasteSignatures: (cmd: PasteSignatures) =>
 			post<null>(`/api/maps/${cmd.map_id}/signatures/paste`, cmd),
 		linkSignature: (cmd: LinkSignature) =>
