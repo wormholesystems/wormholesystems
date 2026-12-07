@@ -365,8 +365,34 @@ pub(crate) struct SystemHit {
 pub(crate) struct StationHit {
     pub id: i64,
     pub name: String,
+    /// The kind of station, for its icon. Absent from a server that does not say yet.
+    #[serde(default)]
+    pub type_id: Option<i64>,
     pub system_name: String,
     pub security: f64,
+    #[serde(default)]
+    pub is_trade_hub: bool,
+}
+
+/// A pilot the map follows who is online, and the system they are in.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PilotHit {
+    pub character_id: i64,
+    pub name: String,
+    pub ticker: String,
+    pub system: SystemHit,
+    /// The station or structure they are docked in, where the map can name it.
+    pub docked_at: Option<String>,
+}
+
+/// A pilot as the map lists them: where they are is only an id.
+#[derive(Debug, Deserialize)]
+struct MapCharacter {
+    character_id: i64,
+    name: String,
+    corporation_ticker: String,
+    solar_system_id: Option<i64>,
+    docked_at: Option<String>,
 }
 
 /// One of the account's characters, as the server lists them.
@@ -730,6 +756,34 @@ impl Client {
     /// The stations whose name holds every word of `q`.
     pub(crate) fn search_stations(&self, q: &str) -> Result<Vec<StationHit>> {
         self.search("/api/stations/search", q)
+    }
+
+    /// The pilots the map follows who are online somewhere, with the system each is in.
+    /// Members only, as on the website.
+    pub(crate) fn pilots(&self, map_id: i64) -> Result<Vec<PilotHit>> {
+        let listed: Vec<MapCharacter> = self.get(&format!("/api/maps/{map_id}/characters"))?;
+        let mut ids: Vec<i64> = listed.iter().filter_map(|c| c.solar_system_id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+        let systems: Vec<SystemHit> =
+            self.get(&format!("/api/systems/resolve?ids={}", ids.join(",")))?;
+        Ok(listed
+            .into_iter()
+            .filter_map(|c| {
+                let system = systems.iter().find(|s| Some(s.id) == c.solar_system_id)?;
+                Some(PilotHit {
+                    character_id: c.character_id,
+                    name: c.name,
+                    ticker: c.corporation_ticker,
+                    system: system.clone(),
+                    docked_at: c.docked_at,
+                })
+            })
+            .collect())
     }
 
     /// The system called exactly `name`, ignoring case.

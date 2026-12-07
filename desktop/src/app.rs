@@ -1923,7 +1923,7 @@ impl DesktopApp {
                 name,
             })
             .collect();
-        match destination::open(client, pilots, find_home, done, cx) {
+        match destination::open(client, self.config.map_id, pilots, find_home, done, cx) {
             Ok(handle) => self.destination_window = Some(handle),
             Err(err) => self.note(
                 Level::Problem,
