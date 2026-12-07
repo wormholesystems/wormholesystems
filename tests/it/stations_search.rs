@@ -83,6 +83,18 @@ async fn a_name_that_starts_with_the_query_comes_first() {
 }
 
 #[tokio::test]
+async fn a_trade_hub_comes_before_a_shorter_name() {
+    let (pool, _db) = common::db::fresh().await;
+    seeded(&pool).await;
+
+    let hits = search_stations_named(&pool, "jita").await.unwrap();
+    let ids: Vec<i64> = hits.iter().map(|s| s.id).collect();
+    assert_eq!(ids, [60003760, 60000361]);
+    assert!(hits[0].is_trade_hub);
+    assert!(!hits[1].is_trade_hub);
+}
+
+#[tokio::test]
 async fn a_query_under_two_characters_finds_nothing() {
     let (pool, _db) = common::db::fresh().await;
     seeded(&pool).await;

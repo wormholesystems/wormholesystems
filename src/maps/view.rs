@@ -284,16 +284,23 @@ pub struct SystemSearchResult {
 pub struct StationSearchResult {
     pub id: i64,
     pub name: String,
+    /// The kind of station, which is what its icon is drawn from.
+    pub type_id: i64,
     pub solar_system_id: i64,
     pub system_name: String,
     pub security: f64,
     pub region: String,
+    /// One of the five stations everyone means by the name of its system.
+    pub is_trade_hub: bool,
 }
 
+/// The station people trade in at each hub: Jita 4-4, Amarr, Dodixie, Rens and Hek.
+const TRADE_HUB_STATIONS: [i64; 5] = [60_003_760, 60_008_494, 60_011_866, 60_004_588, 60_005_686];
+
 /// The SDE's stations named like `q`. Every word has to be in the name, in any order, so
-/// `jita navy` finds the trade hub without anyone typing the moon. Names that start with
-/// the query rank first, then shorter names, then alphabetical. Nothing for a query under
-/// two characters.
+/// `jita navy` finds the trade hub without anyone typing the moon. A trade hub ranks first,
+/// since `jita` nearly always means that one station; then names that start with the
+/// query, then shorter names, then alphabetical. Nothing for a query under two characters.
 pub async fn search_stations_named(db: &PgPool, q: &str) -> Result<Vec<StationSearchResult>> {
     let q = q.trim();
     if q.len() < 2 {
@@ -306,18 +313,21 @@ pub async fn search_stations_named(db: &PgPool, q: &str) -> Result<Vec<StationSe
         r#"
         select st.id              as "id!",
                st.name            as "name!",
+               st.type_id         as "type_id!",
                st.solar_system_id as "solar_system_id!",
                s.name             as "system_name!",
                s.security_status  as "security!",
-               r.name             as "region!"
+               r.name             as "region!",
+               st.id = any($3)    as "is_trade_hub!"
         from stations st
         join solar_systems s on s.id = st.solar_system_id
         join regions r on r.id = s.region_id
         where st.name ilike all($1)
-        order by (st.name ilike $2) desc, length(st.name), st.name
+        order by (st.id = any($3)) desc, (st.name ilike $2) desc, length(st.name), st.name
         limit 20"#,
         &words,
         prefix,
+        &TRADE_HUB_STATIONS,
     )
     .fetch_all(db)
     .await?;

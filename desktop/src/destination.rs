@@ -1,8 +1,9 @@
-//! The little window a shortcut opens to fly somewhere: type a system or a station, pick it
-//! with the arrow keys, and Enter makes it the destination in the game. Like the alias
+//! The little window a shortcut opens to fly somewhere: type a system, a station or a pilot
+//! the map follows, pick with the arrow keys, and Enter makes it the destination in the game. Like the alias
 //! dialog it takes the keyboard, since it is there to be typed into; on Wayland it is a
 //! layer-shell surface with the keyboard to itself, elsewhere a focused pop-up window.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
@@ -13,22 +14,23 @@ use std::sync::Arc;
 use gpui_kit::component::Theme;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Context, Div, Entity, FontWeight, Hsla, Image,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, Styled,
-    Subscription, Svg, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
-    div, img, point, px, size, svg,
+    ImageFormat, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render,
+    Styled, Subscription, Svg, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    WindowOptions, div, img, point, px, size, svg,
 };
 
-use crate::api::{Client, StationHit, SystemHit};
+use crate::api::{Client, PilotHit, StationHit, SystemHit};
 use crate::home::{Entrance, WayHome};
 use crate::theme::HEADING;
 use crate::ui::rpx;
 
 const WIDTH: f32 = 620.0;
 /// Room for the longest list: the window is see-through below a shorter one.
-const HEIGHT: f32 = 500.0;
+const HEIGHT: f32 = 640.0;
 /// How many of each kind are listed: what fits without scrolling.
 const SYSTEMS: usize = 5;
-const STATIONS: usize = 6;
+const PILOTS: usize = 3;
+const STATIONS: usize = 5;
 /// How long typing has to rest before the server is asked.
 const SETTLE: Duration = Duration::from_millis(120);
 
@@ -37,6 +39,8 @@ const SETTLE: Duration = Duration::from_millis(120);
 pub(crate) enum Target {
     System(SystemHit),
     Station(StationHit),
+    /// Wherever a pilot the map follows is right now.
+    Pilot(PilotHit),
     /// The way home: where the gates end and the chain begins.
     Home(Entrance),
 }
@@ -47,14 +51,17 @@ impl Target {
         match self {
             Target::System(system) => system.id,
             Target::Station(station) => station.id,
+            Target::Pilot(pilot) => pilot.system.id,
             Target::Home(entrance) => entrance.solar_system_id,
         }
     }
 
+    /// What the autopilot ends up pointed at, by name: for a pilot, the system they are in.
     pub(crate) fn name(&self) -> &str {
         match self {
             Target::System(system) => &system.name,
             Target::Station(station) => &station.name,
+            Target::Pilot(pilot) => &pilot.system.name,
             Target::Home(entrance) => &entrance.name,
         }
     }
@@ -108,14 +115,66 @@ fn asks_home(query: &str) -> bool {
     "home".starts_with(&query.trim().to_lowercase())
 }
 
-/// Systems first, then stations, each cut to what the list has room for.
-fn listed(systems: Vec<SystemHit>, stations: Vec<StationHit>) -> Vec<Target> {
-    systems
-        .into_iter()
-        .take(SYSTEMS)
-        .map(Target::System)
-        .chain(stations.into_iter().take(STATIONS).map(Target::Station))
-        .collect()
+impl Target {
+    /// The picture a row starts with, at CCP's image server: a station's type, a pilot's
+    /// face. None for a system, which has its class instead.
+    fn picture(&self) -> Option<(String, ImageFormat)> {
+        match self {
+            Target::Station(station) => station.type_id.map(|id| {
+                (
+                    format!("https://images.evetech.net/types/{id}/icon?size=64"),
+                    ImageFormat::Png,
+                )
+            }),
+            Target::Pilot(pilot) => Some((
+                format!(
+                    "https://images.evetech.net/characters/{}/portrait?size=64",
+                    pilot.character_id
+                ),
+                ImageFormat::Jpeg,
+            )),
+            Target::System(_) | Target::Home(_) => None,
+        }
+    }
+
+    /// The heading a row is listed under. Home needs none: it is the one row of its kind.
+    fn section(&self) -> Option<&'static str> {
+        match self {
+            Target::System(_) => Some("Systems"),
+            Target::Pilot(_) => Some("Pilots"),
+            Target::Station(_) => Some("Stations"),
+            Target::Home(_) => None,
+        }
+    }
+}
+
+/// Systems first, then pilots, then stations, each cut to what the list has room for.
+fn listed(
+    systems: Vec<SystemHit>,
+    pilots: Vec<PilotHit>,
+    stations: Vec<StationHit>,
+) -> Vec<Target> {
+    let systems = systems.into_iter().take(SYSTEMS).map(Target::System);
+    let pilots = pilots.into_iter().take(PILOTS).map(Target::Pilot);
+    let stations = stations.into_iter().take(STATIONS).map(Target::Station);
+    systems.chain(pilots).chain(stations).collect()
+}
+
+/// The pilots named like `query`, those whose name starts with it first. Never `flying`:
+/// nobody flies to where they are.
+fn pilots_named(pilots: &[PilotHit], query: &str, flying: Option<&str>) -> Vec<PilotHit> {
+    let query = query.trim().to_lowercase();
+    let mut found: Vec<(bool, &PilotHit)> = pilots
+        .iter()
+        .filter(|pilot| flying.is_none_or(|name| !pilot.name.eq_ignore_ascii_case(name)))
+        .filter_map(|pilot| {
+            let name = pilot.name.to_lowercase();
+            name.contains(&query)
+                .then(|| (!name.starts_with(&query), pilot))
+        })
+        .collect();
+    found.sort_by_key(|(inside, _)| *inside);
+    found.into_iter().map(|(_, pilot)| pilot.clone()).collect()
 }
 
 /// The row `step` away from `selected` in a list of `len`, going round at either end.
@@ -135,6 +194,11 @@ pub(crate) struct DestinationDialog {
     pilots: Vec<Pilot>,
     /// Which of them it is for.
     current: usize,
+    /// The pilots the map follows who are online, read once when the dialog opens.
+    on_map: Vec<PilotHit>,
+    /// The pictures rows start with, by address: `None` while one is on its way, or was
+    /// not to be had.
+    pictures: HashMap<String, Option<Arc<Image>>>,
     find_home: FindHome,
     /// Counts the ways home asked for, as `asked` counts searches.
     home_asked: u64,
@@ -157,13 +221,15 @@ pub(crate) struct DestinationDialog {
 impl DestinationDialog {
     fn new(
         client: Client,
+        map_id: Option<i64>,
         pilots: Vec<Pilot>,
         find_home: FindHome,
         done: Done,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("System or station"));
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("System, station or pilot"));
         input.update(cx, |input, cx| input.focus(window, cx));
         let subscription = cx.subscribe_in(&input, window, |this, _, event, _, cx| {
             if matches!(event, InputEvent::Change) {
@@ -174,6 +240,8 @@ impl DestinationDialog {
             client,
             pilots,
             current: 0,
+            on_map: Vec::new(),
+            pictures: HashMap::new(),
             find_home,
             home_asked: 0,
             input,
@@ -188,7 +256,29 @@ impl DestinationDialog {
             _subscription: subscription,
         };
         dialog.find_way_home(cx);
+        if let Some(map_id) = map_id {
+            dialog.read_pilots(map_id, cx);
+        }
         dialog
+    }
+
+    /// Ask the map who is online and where. Someone who may not see that has no pilots to
+    /// pick, and the rest of the search is as it was.
+    fn read_pilots(&mut self, map_id: i64, cx: &mut Context<'_, Self>) {
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let pilots = cx
+                .background_spawn(async move { client.pilots(map_id) })
+                .await
+                .unwrap_or_default();
+            this.update(cx, |this, cx| {
+                this.on_map = pilots;
+                // A name may be typed already.
+                this.search(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn pilot(&self) -> Option<&Pilot> {
@@ -271,12 +361,15 @@ impl DestinationDialog {
             {
                 return;
             }
-            let found = cx
-                .background_spawn(async move {
-                    let systems = client.search_systems(&query);
-                    // A server from before stations could be searched finds systems only.
-                    let stations = client.search_stations(&query).unwrap_or_default();
-                    systems.map(|systems| listed(systems, stations))
+            let (systems, stations) = cx
+                .background_spawn({
+                    let query = query.clone();
+                    async move {
+                        let systems = client.search_systems(&query).unwrap_or_default();
+                        // A server from before stations could be searched finds systems only.
+                        let stations = client.search_stations(&query).unwrap_or_default();
+                        (systems, stations)
+                    }
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -284,7 +377,13 @@ impl DestinationDialog {
                     return;
                 }
                 this.searching = false;
-                this.hits = home.into_iter().chain(found.unwrap_or_default()).collect();
+                let flying = this.pilot().map(|pilot| pilot.name.as_str());
+                let pilots = pilots_named(&this.on_map, &query, flying);
+                this.hits = home
+                    .into_iter()
+                    .chain(listed(systems, pilots, stations))
+                    .collect();
+                this.fetch_pictures(cx);
                 this.selected = 0;
                 cx.notify();
                 // Enter was pressed before the answer was in: it meant this list.
@@ -299,6 +398,40 @@ impl DestinationDialog {
             .ok();
         })
         .detach();
+    }
+
+    /// Fetch the pictures of what is listed, once each. A row shows its icon until then.
+    fn fetch_pictures(&mut self, cx: &mut Context<'_, Self>) {
+        let wanted: Vec<_> = self.hits.iter().filter_map(Target::picture).collect();
+        for (url, format) in wanted {
+            if self.pictures.contains_key(&url) {
+                continue;
+            }
+            self.pictures.insert(url.clone(), None);
+            let fetch = cx.background_spawn({
+                let url = url.clone();
+                async move {
+                    // With a timeout, so a stalled download never holds a thread for good.
+                    let agent = ureq::Agent::config_builder()
+                        .timeout_global(Some(Duration::from_secs(10)))
+                        .build()
+                        .new_agent();
+                    let mut response = agent.get(&url).call().ok()?;
+                    let bytes = response.body_mut().read_to_vec().ok()?;
+                    Some(Arc::new(Image::from_bytes(format, bytes)))
+                }
+            });
+            cx.spawn(async move |this, cx| {
+                if let Some(picture) = fetch.await {
+                    this.update(cx, |this, cx| {
+                        this.pictures.insert(url, Some(picture));
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+        }
     }
 
     fn choice(&self, target: Target, picked: Picked) -> Choice {
@@ -383,6 +516,22 @@ impl DestinationDialog {
 }
 
 const ROW: f32 = 34.0;
+const HEADING_ROW: f32 = 24.0;
+
+/// The line that names the kind of rows under it.
+fn heading(label: &'static str, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_end()
+        .h(rpx(HEADING_ROW))
+        .px(rpx(14.0))
+        .pb(rpx(4.0))
+        .font_family(HEADING)
+        .text_size(rpx(10.5))
+        .text_color(theme.muted_foreground.opacity(0.8))
+        .child(label.to_uppercase())
+}
 
 fn icon(path: &'static str, size: f32, color: Hsla) -> Svg {
     svg()
@@ -433,8 +582,17 @@ fn jumps(n: usize, one: &str, many: &str) -> String {
     }
 }
 
-/// The square a row starts with: a system's class, or an icon for what else it is.
-fn lead(target: &Target, theme: &Theme) -> Div {
+/// The square a row starts with: a system's class, the picture of a station or a pilot
+/// once it is in, or an icon for what else it is.
+fn lead(target: &Target, picture: Option<Arc<Image>>, theme: &Theme) -> Div {
+    if let Some(picture) = picture {
+        return div()
+            .flex_none()
+            .flex()
+            .justify_center()
+            .w(rpx(30.0))
+            .child(img(picture).size(rpx(24.0)).rounded(px(2.0)));
+    }
     let (color, inside) = match target {
         Target::System(system) => {
             let (label, color) =
@@ -446,6 +604,16 @@ fn lead(target: &Target, theme: &Theme) -> Div {
             (
                 color,
                 icon("icons/building-2.svg", 13.0, color).into_any_element(),
+            )
+        }
+        Target::Pilot(pilot) => {
+            let (_, color) = crate::theme::class_meta(
+                pilot.system.wormhole_class_id,
+                Some(pilot.system.security),
+            );
+            (
+                color,
+                icon("icons/user.svg", 13.0, color).into_any_element(),
             )
         }
         Target::Home(_) => (
@@ -474,6 +642,7 @@ fn lead(target: &Target, theme: &Theme) -> Div {
 fn row(
     index: usize,
     target: &Target,
+    picture: Option<Arc<Image>>,
     selected: usize,
     theme: &Theme,
     cx: &mut Context<'_, DestinationDialog>,
@@ -481,7 +650,14 @@ fn row(
     let muted = theme.muted_foreground;
     let detail = match target {
         Target::System(system) => system.region.clone(),
+        Target::Station(station) if station.is_trade_hub => {
+            format!("Trade hub  ·  {}", station.system_name)
+        }
         Target::Station(station) => station.system_name.clone(),
+        Target::Pilot(pilot) => match &pilot.docked_at {
+            Some(docked) => format!("{}  ·  {docked}", pilot.system.name),
+            None => pilot.system.name.clone(),
+        },
         Target::Home(entrance) => match entrance.holes {
             0 => jumps(entrance.gates, "jump", "jumps"),
             holes => format!(
@@ -507,6 +683,19 @@ fn row(
                     .truncate()
                     .text_color(muted)
                     .child(entrance.name.clone()),
+            ),
+        // The pilot, and in a quieter voice whose they are.
+        Target::Pilot(pilot) => div()
+            .flex()
+            .items_baseline()
+            .gap(rpx(6.0))
+            .child(div().min_w_0().truncate().child(pilot.name.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(rpx(11.5))
+                    .text_color(muted)
+                    .child(format!("[{}]", pilot.ticker)),
             ),
         other => div().truncate().child(other.name().to_string()),
     };
@@ -541,7 +730,7 @@ fn row(
                 this.choose(index, Picked::One, window, cx);
             }),
         )
-        .child(lead(target, theme))
+        .child(lead(target, picture, theme))
         .child(name.min_w_0().flex_1())
         .child(
             div()
@@ -557,6 +746,8 @@ fn row(
         })
 }
 
+const PROMPT: &str = "Type a system, a station or a pilot, or h for home.";
+
 impl DestinationDialog {
     /// The line under the search when there is nothing to list, or something to add.
     fn status(&self, query: &str) -> Option<String> {
@@ -571,12 +762,12 @@ impl DestinationDialog {
         if no_home.is_some() {
             no_home
         } else if typed < 2 && self.hits.is_empty() {
-            Some("Type a system or a station, or h for home.".to_string())
+            Some(PROMPT.to_string())
         } else if typed < 2 {
             None
         } else if self.hits.is_empty() && self.searching {
             // The same line as before the second letter, so nothing blinks while it looks.
-            Some("Type a system or a station, or h for home.".to_string())
+            Some(PROMPT.to_string())
         } else if self.hits.is_empty() {
             Some("Nothing by that name.".to_string())
         } else {
@@ -679,11 +870,27 @@ impl Render for DestinationDialog {
         let status = self.status(&query);
         let selected = self.selected;
         let hits = self.hits.clone();
-        let rows: Vec<_> = hits
-            .iter()
-            .enumerate()
-            .map(|(index, target)| row(index, target, selected, &theme, cx))
-            .collect();
+        // A heading wherever the kind of row changes, so stations do not run on from systems.
+        let mut rows = Vec::with_capacity(hits.len() + 3);
+        let mut section = None;
+        for (index, target) in hits.iter().enumerate() {
+            if target.section() != section {
+                section = target.section();
+                if let Some(label) = section {
+                    // A line over every heading but the one the list starts with.
+                    let heading = heading(label, &theme).when(index > 0, |d| {
+                        d.mt(rpx(4.0))
+                            .border_t_1()
+                            .border_color(theme.foreground.opacity(0.08))
+                    });
+                    rows.push(heading.into_any_element());
+                }
+            }
+            let picture = target
+                .picture()
+                .and_then(|(url, _)| self.pictures.get(&url).cloned().flatten());
+            rows.push(row(index, target, picture, selected, &theme, cx).into_any_element());
+        }
         let panel = div()
             .relative()
             .w_full()
@@ -731,11 +938,14 @@ impl Render for DestinationDialog {
 }
 
 /// What the dialog is built from, held so that whichever window opens can take it.
-type Parts = std::rc::Rc<std::cell::RefCell<Option<(Client, Vec<Pilot>, FindHome, Done)>>>;
+type Parts =
+    std::rc::Rc<std::cell::RefCell<Option<(Client, Option<i64>, Vec<Pilot>, FindHome, Done)>>>;
 
-/// Open the dialog for the autopilot of the first of `pilots`; Tab goes on to the others. `done` hears how it was closed.
+/// Open the dialog for the autopilot of the first of `pilots`; Tab goes on to the others.
+/// `map_id` is the map whose pilots can be flown to. `done` hears how it was closed.
 pub(crate) fn open(
     client: Client,
+    map_id: Option<i64>,
     pilots: Vec<Pilot>,
     find_home: FindHome,
     done: Done,
@@ -772,12 +982,13 @@ pub(crate) fn open(
     // paints the whole window, and this one is see-through around its panel.
     // Only one of the two windows below is ever built, but each wants the parts for itself.
     let parts = std::rc::Rc::new(std::cell::RefCell::new(Some((
-        client, pilots, find_home, done,
+        client, map_id, pilots, find_home, done,
     ))));
     let build = |parts: Parts| {
         move |window: &mut Window, cx: &mut App| {
-            let (client, pilots, find_home, done) = parts.borrow_mut().take().expect("built once");
-            cx.new(|cx| DestinationDialog::new(client, pilots, find_home, done, window, cx))
+            let (client, map_id, pilots, find_home, done) =
+                parts.borrow_mut().take().expect("built once");
+            cx.new(|cx| DestinationDialog::new(client, map_id, pilots, find_home, done, window, cx))
         }
     };
 
@@ -821,19 +1032,55 @@ mod tests {
         StationHit {
             id,
             name: name.into(),
+            type_id: Some(1529),
+            is_trade_hub: false,
             system_name: "Jita".into(),
             security: 0.9,
         }
     }
 
+    fn pilot(name: &str, system_id: i64) -> PilotHit {
+        PilotHit {
+            character_id: 1,
+            name: name.into(),
+            ticker: "TEST".into(),
+            system: system(system_id, "Amarr"),
+            docked_at: None,
+        }
+    }
+
     #[test]
-    fn lists_systems_before_stations_and_cuts_both() {
+    fn lists_systems_then_pilots_then_stations_and_cuts_each() {
         let systems = (0..20).map(|i| system(i, "Sys")).collect();
+        let pilots = (50..60).map(|i| pilot("Pilot", i)).collect();
         let stations = (100..120).map(|i| station(i, "Station")).collect();
-        let hits = listed(systems, stations);
-        assert_eq!(hits.len(), SYSTEMS + STATIONS);
+        let hits = listed(systems, pilots, stations);
+        assert_eq!(hits.len(), SYSTEMS + PILOTS + STATIONS);
         assert!(matches!(hits[SYSTEMS - 1], Target::System(_)));
-        assert_eq!(hits[SYSTEMS].id(), 100);
+        assert_eq!(hits[SYSTEMS].id(), 50);
+        assert_eq!(hits[SYSTEMS + PILOTS].id(), 100);
+    }
+
+    #[test]
+    fn a_pilot_is_found_by_any_part_of_the_name_and_leads_to_their_system() {
+        let on_map = [
+            pilot("Anna Bell", 1),
+            pilot("Bella Donna", 2),
+            pilot("Carl", 3),
+        ];
+        let found = pilots_named(&on_map, "bel", None);
+        let names: Vec<_> = found.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Bella Donna", "Anna Bell"]);
+        assert_eq!(Target::Pilot(found[0].clone()).id(), 2);
+        assert_eq!(Target::Pilot(found[0].clone()).name(), "Amarr");
+    }
+
+    #[test]
+    fn nobody_is_offered_the_way_to_themselves() {
+        let on_map = [pilot("Anna Bell", 1), pilot("Bella Donna", 2)];
+        let found = pilots_named(&on_map, "bel", Some("bella donna"));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "Anna Bell");
     }
 
     #[test]
