@@ -402,6 +402,46 @@ impl DesktopApp {
             sigs.snapshot = Some(Arc::new(snapshot));
             cx.notify();
         });
+        self.look_up_unplaced(cx);
+    }
+
+    /// Where you are has no node on the tab in view: ask the map about the system anyway,
+    /// so its signatures can be read and pasted. Asked once per system, found or not: a
+    /// refresh does not ask again until you move.
+    fn look_up_unplaced(&mut self, cx: &mut Context<'_, Self>) {
+        let (Some(client), Some(map_id)) = (self.client(), self.target()) else {
+            return;
+        };
+        let name = {
+            let sigs = self.sigs.read(cx);
+            let (Some(here), Some(snapshot)) = (&sigs.here, &sigs.snapshot) else {
+                return;
+            };
+            if snapshot.system_named(&here.system).is_some()
+                || sigs.asked.as_deref() == Some(here.system.as_str())
+            {
+                return;
+            }
+            here.system.clone()
+        };
+        self.sigs
+            .update(cx, |sigs, _| sigs.asked = Some(name.clone()));
+        let asked = name.clone();
+        let work = cx.background_spawn(async move { client.unplaced_system(map_id, &asked) });
+        cx.spawn(async move |this, cx| {
+            let found = work.await;
+            this.update(cx, |this, cx| {
+                this.sigs.update(cx, |sigs, cx| {
+                    // Moved on meanwhile: the answer is for somewhere else.
+                    if sigs.here.as_ref().is_some_and(|h| h.system == name) {
+                        sigs.unplaced = found;
+                        cx.notify();
+                    }
+                });
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn copy(&mut self, text: &str) -> bool {
@@ -602,6 +642,7 @@ impl DesktopApp {
                         sigs.snapshot = Some(snapshot);
                         cx.notify();
                     });
+                    this.look_up_unplaced(cx);
                 })
                 .ok();
             }
@@ -1564,7 +1605,7 @@ impl DesktopApp {
         let Some(system) = sigs.system().cloned() else {
             return self.tell(
                 Tone::Problem,
-                format!("{} is not on the map, so it has nowhere to go", here.system),
+                format!("{} is not known to the map yet", here.system),
                 cx,
             );
         };
@@ -1767,7 +1808,8 @@ impl DesktopApp {
     /// next one in the chain, which the server writes onto its far end.
     fn copy_signature_bookmark(&mut self, key: i64, cx: &mut Context<'_, Self>) {
         let sigs = self.sigs.read(cx);
-        let (Some(snapshot), Some(here)) = (sigs.snapshot.as_ref(), sigs.system()) else {
+        // Named from the node, so only where the map draws the system.
+        let (Some(snapshot), Some(here)) = (sigs.snapshot.as_ref(), sigs.placed()) else {
             return;
         };
         let Some(sig) = snapshot.signatures.iter().find(|s| s.id == key).cloned() else {
@@ -1966,7 +2008,7 @@ impl DesktopApp {
             return;
         }
         let sigs = self.sigs.read(cx);
-        let Some(system) = sigs.system().cloned() else {
+        let Some(system) = sigs.placed().cloned() else {
             let why = match &sigs.here {
                 Some(here) => format!("{} is not on the map, so it cannot be named", here.system),
                 None => "No idea where you are yet: the chat logs have no character".into(),

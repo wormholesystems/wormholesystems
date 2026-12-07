@@ -650,6 +650,14 @@ impl Client {
         }
     }
 
+    /// The system called `name` as the map knows it without drawing it, for its signatures.
+    /// `None` when there is no such system, or the server is too old to say.
+    pub(crate) fn unplaced_system(&self, map_id: i64, name: &str) -> Option<PlacedSystem> {
+        let hit = self.find_system(name).ok().flatten()?;
+        self.get(&format!("/api/maps/{map_id}/systems/unplaced/{}", hit.id))
+            .ok()
+    }
+
     /// Upsert a scan into a system's signatures. Never deletes: what the scan no longer sees
     /// is left for [`Client::remove_signatures`].
     pub(crate) fn paste(
