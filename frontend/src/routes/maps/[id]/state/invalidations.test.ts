@@ -36,6 +36,7 @@ describe('keysFor', () => {
 			key.history(1),
 			key.stale(1),
 			key.details(1),
+			key.unplaced(1),
 			key.removed(1),
 		]);
 	});
@@ -45,6 +46,7 @@ describe('keysFor', () => {
 			key.signatures(1),
 			key.mapView(1),
 			key.history(1),
+			key.unplaced(1),
 			key.removed(1),
 		]);
 	});
@@ -74,6 +76,7 @@ describe('keysFor', () => {
 			key.mapView(1),
 			key.history(1),
 			key.systemDetails(1, 7),
+			key.unplaced(1),
 		]);
 	});
 });

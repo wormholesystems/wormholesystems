@@ -245,7 +245,8 @@
 	</div>
 
 	<div class="flex w-12 shrink-0 items-center justify-end gap-1">
-		{#if isWormhole && ctx.nameBookmark}
+		<!-- A bookmark is named from the node, which a system that is not on the map lacks. -->
+		{#if isWormhole && ctx.nameBookmark && system.id !== 0}
 			<Button
 				variant="ghost"
 				size="icon"

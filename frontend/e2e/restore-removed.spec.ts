@@ -1,8 +1,10 @@
 import { expect, gotoApp, test } from './fixtures';
 import { addSystem, connect, createMap } from './arrange';
+import { createIdentity, grantAccess, setCharacterPresence, skipIntroduction } from './db';
 
 // Signatures belong to the system, not to its node: what went with a system that was
-// taken off the map is offered back when it returns.
+// taken off the map is offered back when it returns, and a system that was never placed
+// can be scanned all the same.
 
 const J122515 = 31001882;
 const JITA = 30000142;
@@ -36,4 +38,46 @@ test('a system put back on the map offers what was removed with it', async ({ pa
 	await expect(page.getByTestId('sig-row')).toContainText('ABC-123');
 	await expect(page.getByTestId('edge-hit')).toHaveCount(1);
 	await expect(offer).toHaveCount(0);
+});
+
+test('following a pilot into a system that is not on the map shows its signatures', async ({
+	browser,
+	api,
+}) => {
+	const mapId = await createMap(api, 'E2E Unplaced');
+	await addSystem(api, mapId, J122515, { x: 200, y: 200 });
+	// Scanned by someone before anyone placed the system.
+	const added = await api.post(`/api/maps/${mapId}/signatures/add`, {
+		data: { map_id: mapId, solar_system_id: JITA, signature_id: 'XYZ-789', group: 'relic' },
+	});
+	expect(added.ok()).toBe(true);
+
+	const pilot = await createIdentity(47);
+	await grantAccess(mapId, pilot.characterId, 'member');
+	await setCharacterPresence(pilot.characterId, JITA);
+	await skipIntroduction(mapId, pilot.characterId);
+	const ctx = await browser.newContext();
+	await ctx.addCookies([
+		{ name: 'ws_session', value: pilot.session, domain: 'localhost', path: '/' },
+	]);
+	const settings = await ctx.request.post(`http://127.0.0.1:3000/api/maps/${mapId}/settings/user`, {
+		headers: { cookie: `ws_session=${pilot.session}` },
+		data: { follow_character: true },
+	});
+	expect(settings.ok()).toBe(true);
+	const page = await ctx.newPage();
+	await page.goto(`http://localhost:5173/maps/${mapId}`);
+	await page.waitForSelector('html[data-hydrated="true"]');
+
+	const unplaced = page.getByTestId('unplaced-system');
+	await expect(unplaced).toContainText('Jita is not on this map');
+	await expect(page.getByTestId('sig-row')).toHaveCount(1);
+	await expect(page.getByTestId('sig-row')).toContainText('XYZ-789');
+	await expect(page.getByTestId('system-node')).toHaveCount(1);
+
+	await unplaced.getByTestId('add-unplaced').click();
+	await expect(page.getByTestId('system-node')).toHaveCount(2);
+	await expect(unplaced).toHaveCount(0);
+	await expect(page.getByTestId('sig-row')).toHaveCount(1);
+	await ctx.close();
 });

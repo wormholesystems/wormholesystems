@@ -194,20 +194,20 @@
 			{:else if item.i === 'navigation'}
 				<NavigationCard {map} />
 			{:else if item.i === 'system-info'}
-				{#if map.activeSystem}
-					<SystemInfoCard system={map.activeSystem} />
+				{#if map.panelSystem}
+					<SystemInfoCard system={map.panelSystem} />
 				{:else}
 					{@render empty(item.i as PanelId, meta.label)}
 				{/if}
 			{:else if item.i === 'threat'}
-				{#if map.activeSystem}
-					<ThreatCard system={map.activeSystem} />
+				{#if map.panelSystem}
+					<ThreatCard system={map.panelSystem} />
 				{:else}
 					{@render empty(item.i as PanelId, meta.label)}
 				{/if}
 			{:else if item.i === 'signatures'}
-				{#if map.activeSystem}
-					<SignaturesPanel {map} system={map.activeSystem} />
+				{#if map.panelSystem}
+					<SignaturesPanel {map} system={map.panelSystem} />
 				{:else}
 					{@render empty(item.i as PanelId, meta.label)}
 				{/if}

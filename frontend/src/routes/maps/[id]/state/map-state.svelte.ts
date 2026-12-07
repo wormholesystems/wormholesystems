@@ -7,6 +7,8 @@
 import { untrack } from 'svelte';
 
 import { api, errorMessage } from '$lib/api/client';
+import { createQuery } from '@tanstack/svelte-query';
+
 import { key, q } from '$lib/api/queries';
 import type { GridConfig } from '$lib/api/types/GridConfig';
 import type { MapSystemView } from '$lib/api/types/MapSystemView';
@@ -84,6 +86,14 @@ const MAP_WIDE: ReadonlySet<NonNullable<MapEvent>['type']> = new Set([
 	'ignored_systems_changed',
 	'structures_changed',
 ]);
+
+/** Component init only. Asks nothing while no system is being shown off the map. */
+function createUnplacedQuery(mapId: () => number, solarSystemId: () => number | null) {
+	return createQuery(() => ({
+		...q.unplacedSystem(mapId(), solarSystemId() ?? 0),
+		enabled: solarSystemId() !== null,
+	}));
+}
 
 /**
  * A frame as this tab should hear it. Something drawn on another tab changed nothing that
@@ -197,7 +207,25 @@ export class MapState {
 	searchAnchor = $state<{ x: number; y: number } | null>(null);
 	// The active system (legacy model): set by clicking a node body, drives the side
 	// panels and the amber ring. Independent of the marquee selection.
-	activeId = $state<number | null>(null);
+	#activeId = $state<number | null>(null);
+	get activeId(): number | null {
+		return this.#activeId;
+	}
+	set activeId(id: number | null) {
+		this.#activeId = id;
+		// Only a node being picked lets go of the system followed off the map: clearing the
+		// selection is also what a page with nothing to select does on every load.
+		if (id !== null) this.unplacedId = null;
+	}
+	// A solar system the panels show although this tab has no node for it: following a
+	// pilot into one. Its signatures are the map's whether or not anyone has placed it.
+	// Selecting a node lets go of it.
+	unplacedId = $state<number | null>(null);
+	/** Turn the panels to a system this tab has no node for. */
+	showUnplaced(solarSystemId: number) {
+		this.#activeId = null;
+		this.unplacedId = solarSystemId;
+	}
 	// When set, a search pick also connects the new placement to this node.
 	linkFrom = $state<number | null>(null);
 	// When set, a search pick says which system this ghost placement turned out to be,
@@ -235,6 +263,17 @@ export class MapState {
 	private systemsById = $derived(new Map(this.systemsView.map((s) => [s.id, s])));
 	private connectionsById = $derived(new Map(this.connectionsView.map((c) => [c.id, c])));
 	activeSystem = $derived(this.systemsView.find((s) => s.id === this.activeId) ?? null);
+	private unplacedQuery: ReturnType<typeof createUnplacedQuery>;
+	/**
+	 * What the system panels are about: the active node, or the system followed off the
+	 * map. Once that one has a node, the node, so nothing is shown twice.
+	 */
+	panelSystem = $derived.by(() => {
+		if (this.activeSystem !== null || this.unplacedId === null) return this.activeSystem;
+		const id = this.unplacedId;
+		const drawn = this.systemsView.find((s) => s.kind === 'system' && s.solar_system_id === id);
+		return drawn ?? this.unplacedQuery.data ?? null;
+	});
 	routeOrigin = $derived.by(() =>
 		routeOrigin(
 			this.route.fromId,
@@ -364,6 +403,7 @@ export class MapState {
 		this.camera = new MapCamera(tab);
 		this.signedIn = signedIn;
 		this.queries = createMapQueries(tab, signedIn, seed, () => this.socket === 'open');
+		this.unplacedQuery = createUnplacedQuery(tab, () => (signedIn ? this.unplacedId : null));
 		const run: RunAction = (action, exec, detail) => this.run(action, exec, detail);
 		this.tabs = new TabsApi({ mapId: tab, all: () => this.data?.tabs ?? [], run });
 		this.systems = new SystemsApi({

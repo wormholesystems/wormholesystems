@@ -43,6 +43,7 @@ import type { MapCharacter } from './types/MapCharacter';
 import type { MapConnection } from './types/MapConnection';
 import type { MapEntry } from './types/MapEntry';
 import type { MapSolarSystem } from './types/MapSolarSystem';
+import type { MapSystemView } from './types/MapSystemView';
 import type { MapUserSettings } from './types/MapUserSettings';
 import type { MapView } from './types/MapView';
 import type { MoveSystems } from './types/MoveSystems';
@@ -300,6 +301,8 @@ export function createApi(
 		setNotes: (cmd: SetNotes) => post<null>(`/api/maps/${cmd.map_id}/systems/set-notes`, cmd),
 		systemDetails: (mapId: number, mss: number, signal?: AbortSignal) =>
 			get<SystemDetails>(`/api/maps/${mapId}/systems/${mss}/details`, signal),
+		unplacedSystem: (mapId: number, solarSystemId: number, signal?: AbortSignal) =>
+			get<MapSystemView>(`/api/maps/${mapId}/systems/unplaced/${solarSystemId}`, signal),
 		setRally: (cmd: SetRally) => post<null>(`/api/maps/${cmd.map_id}/systems/set-rally`, cmd),
 		setPinned: (cmd: SetPinned) => post<null>(`/api/maps/${cmd.map_id}/systems/set-pinned`, cmd),
 

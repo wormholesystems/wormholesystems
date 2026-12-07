@@ -32,6 +32,8 @@ export const key = {
 	// A placement's member-gated details (the notes); the prefix covers every placement.
 	details: (id: number) => ['maps', id, 'details'] as const,
 	systemDetails: (id: number, mss: number) => ['maps', id, 'details', mss] as const,
+	// A system the tab does not draw, as the panels show it; the prefix covers every one.
+	unplaced: (id: number) => ['maps', id, 'unplaced'] as const,
 	// What a removal set aside around a system; the prefix covers every system.
 	removed: (id: number) => ['maps', id, 'removed'] as const,
 	// Alerts, their events, webhooks and roles share this prefix: the alerts page edits
@@ -175,6 +177,11 @@ export const q = {
 			queryFn: ({ signal }) => api.listAlertRoles(id, signal),
 		}),
 
+	unplacedSystem: (id: number, solarSystemId: number) =>
+		queryOptions({
+			queryKey: [...key.unplaced(id), solarSystemId],
+			queryFn: ({ signal }) => api.unplacedSystem(id, solarSystemId, signal),
+		}),
 	removedOffer: (id: number, solarSystemId: number) =>
 		queryOptions({
 			queryKey: [...key.removed(id), solarSystemId],
