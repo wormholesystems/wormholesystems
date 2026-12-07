@@ -4,4 +4,12 @@
  * An NPC station matched by name, with the system it is in: enough to show it and to set
  * it as a destination.
  */
-export type StationSearchResult = { id: number, name: string, solar_system_id: number, system_name: string, security: number, region: string, };
+export type StationSearchResult = { id: number, name: string, 
+/**
+ * The kind of station, which is what its icon is drawn from.
+ */
+type_id: number, solar_system_id: number, system_name: string, security: number, region: string, 
+/**
+ * One of the five stations everyone means by the name of its system.
+ */
+is_trade_hub: boolean, };
