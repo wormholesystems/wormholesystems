@@ -58,7 +58,7 @@ test('a manager adds a tab, and each tab is its own canvas with its own address'
 	await expect(page).not.toHaveURL(/[?&]tab=/);
 });
 
-test('a system drawn on two tabs links them, and each keeps its own signatures', async ({
+test('a system drawn on two tabs links them, and its signatures show on both', async ({
 	page,
 	api,
 }) => {
@@ -69,12 +69,12 @@ test('a system drawn on two tabs links them, and each keeps its own signatures',
 	await connect(api, mapId, jita, home);
 	await addSystem(api, thera, JITA, { x: 300, y: 300, alias: 'Hub' });
 
-	// Scanned on one tab, the signature stays on that tab.
+	// Scanned on one tab, the signature is the map's: the other tab has it too.
 	await api.post(`/api/maps/${mapId}/signatures/add`, {
 		data: { map_id: mapId, solar_system_id: JITA, signature_id: 'ABC-123', group: 'data' },
 	});
 	const onThera = await (await api.get(`/api/maps/${thera}/signatures`)).json();
-	expect(onThera).toEqual([]);
+	expect(onThera.map((s: { signature_id: string }) => s.signature_id)).toEqual(['ABC-123']);
 
 	await gotoApp(page, `/maps/${mapId}`);
 	const nodes = page.getByTestId('system-node');
@@ -119,7 +119,10 @@ test('deleting a tab takes what is drawn on it and leaves the rest', async ({ pa
 	await expect(page).not.toHaveURL(/[?&]tab=/);
 });
 
-test('a hole scanned on one tab is drawn on that tab only', async ({ page, api }) => {
+test('a hole scanned on one tab is drawn on every tab that has its system', async ({
+	page,
+	api,
+}) => {
 	const mapId = await createMap(api, 'E2E Tab Holes');
 	await api.post(`/api/maps/${mapId}/update`, {
 		data: { map_id: mapId, ghost_unlinked_wormholes: true },
@@ -131,14 +134,14 @@ test('a hole scanned on one tab is drawn on that tab only', async ({ page, api }
 		data: { map_id: hubs, solar_system_id: JITA, signature_id: 'ABC-123', group: 'wormhole' },
 	});
 
-	// The first tab draws no hole for it, and only says the system is on the other tab too.
+	// The first tab draws the system too, so it draws the hole, and says where else it is.
 	await gotoApp(page, `/maps/${mapId}`);
 	const nodes = page.getByTestId('system-node');
-	await expect(nodes).toHaveCount(1);
+	await expect(nodes).toHaveCount(2);
 	const link = page.getByTestId('tab-link');
 	await expect(link).toHaveText('Hubs');
 
-	// Over there the hole is drawn.
+	// Over there the hole is drawn as well.
 	await link.click();
 	await expect(page.getByTestId('tab-bar').getByRole('button', { name: 'Hubs' })).toHaveAttribute(
 		'aria-pressed',

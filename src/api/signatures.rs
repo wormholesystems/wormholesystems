@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::extract::{ShareQuery, acting_on, read_map_as};
+use super::extract::{ShareQuery, acting_on, read_map_as, require_actor};
 use super::{ApiError, ApiResult};
 use crate::app::AppState;
 use crate::maps::Signature;
+use crate::maps::removed::{RemovedOffer, RestoreRemoved};
 use crate::maps::signatures::{
     AddSignature, LinkSignature, PasteSignatures, RemoveSignature, RemoveSignatures,
     UnlinkSignature, UpdateSignature,
@@ -71,6 +72,61 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(unlink_signature))
         .routes(routes!(remove_signature))
         .routes(routes!(remove_signatures_bulk))
+        .routes(routes!(removed_offer))
+        .routes(routes!(restore_removed))
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct RemovedQuery {
+    /// The system to restore from.
+    pub solar_system_id: i64,
+}
+
+/// `GET /api/maps/{id}/removed`, what restoring from a system would bring back: the
+/// systems, connections and signatures a removal set aside around it. `null` when there
+/// is nothing to offer.
+#[utoipa::path(
+    get,
+    path = "/api/maps/{id}/removed",
+    tag = "signatures",
+    params(("id" = i64, Path, description = "The map"), RemovedQuery),
+    responses(
+        (status = 200, body = Option<RemovedOffer>, description = "OK"),
+        super::MapReadErrors,
+    ),
+)]
+pub async fn removed_offer(
+    State(state): State<AppState>,
+    creds: Credentials,
+    Path(map_id): Path<i64>,
+    Query(query): Query<RemovedQuery>,
+) -> ApiResult<Option<RemovedOffer>> {
+    let actor = require_actor(&state.db, &creds).await?;
+    let offer =
+        crate::maps::removed::removed_offer(&state.db, actor, map_id, query.solar_system_id)
+            .await?;
+    Ok(Json(offer))
+}
+
+/// `POST /api/maps/{id}/removed/restore`, bring back what was removed around a system.
+/// The body of the answer is how many rows came back.
+#[utoipa::path(
+    post,
+    path = "/api/maps/{id}/removed/restore",
+    tag = "signatures",
+    params(("id" = i64, Path, description = "The map")),
+    request_body = RestoreRemoved,
+    responses((status = 200, body = u64, description = "OK"), super::MapWriteErrors),
+)]
+pub async fn restore_removed(
+    State(state): State<AppState>,
+    creds: Credentials,
+    Path(map_id): Path<i64>,
+    Json(cmd): Json<RestoreRemoved>,
+) -> ApiResult<u64> {
+    let actor = acting_on(&state.db, &creds, map_id, cmd.map_id).await?;
+    let count = crate::maps::removed::restore_removed(&state.db, actor, cmd).await?;
+    Ok(Json(count))
 }
 
 /// `GET /api/maps/{id}/signatures`, all signatures on the map.

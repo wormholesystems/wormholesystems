@@ -1,0 +1,110 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select c.id as \"id!\", c.map_id as \"map_id!\",\n                  c.time_status as \"time_status: TimeStatus\",\n                  c.time_status_updated_at, c.created_at as \"created_at!\",\n                  fs.wormhole_class_id as \"from_class?\", ts.wormhole_class_id as \"to_class?\"\n           from tab_connections c\n           join map_solar_systems fm on fm.id = c.from_system\n           left join solar_systems fs on fs.id = fm.solar_system_id\n           join map_solar_systems tm on tm.id = c.to_system\n           left join solar_systems ts on ts.id = tm.solar_system_id\n           where c.type = 'wormhole'\n             and c.time_status is distinct from 'critical'\n             and c.time_status is distinct from 'expired'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "map_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "map_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "time_status: TimeStatus",
+        "type_info": {
+          "Custom": {
+            "name": "time_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "eol",
+                "critical",
+                "expired"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "time_status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "time_status_updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "time_status_updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "from_class?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "solar_systems",
+            "name": "wormhole_class_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "to_class?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "solar_systems",
+            "name": "wormhole_class_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "5492935baceb1e64433db9b2e8a6cc4d62c48606550866c01c2cef63544761a7"
+}

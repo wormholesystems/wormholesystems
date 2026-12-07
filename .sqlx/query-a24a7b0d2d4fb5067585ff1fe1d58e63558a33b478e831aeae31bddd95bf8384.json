@@ -1,0 +1,200 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select s.solar_system_id as \"solar_system_id!\",\n                  s.signature_id as \"signature_id!\", s.\"group\" as \"sig_group!\",\n                  st.name as \"type_name?\", st.signature as \"code?\", s.name,\n                  s.size, s.mass_status, s.time_status, s.time_status_updated_at,\n                  s.connection_id\n           from tab_signatures s\n           left join signature_types st on st.id = s.signature_type_id\n           where s.map_id = $1\n           order by s.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "solar_system_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "solar_system_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "signature_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "signature_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sig_group!",
+        "type_info": {
+          "Custom": {
+            "name": "signature_group",
+            "kind": {
+              "Enum": [
+                "wormhole",
+                "data",
+                "relic",
+                "gas",
+                "combat",
+                "ore",
+                "homefront",
+                "faction_warfare",
+                "unknown"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "group"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "type_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "signature_types",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "code?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "signature_types",
+            "name": "signature"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "size",
+        "type_info": {
+          "Custom": {
+            "name": "wormhole_size",
+            "kind": {
+              "Enum": [
+                "xl",
+                "large",
+                "medium",
+                "small"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "mass_status",
+        "type_info": {
+          "Custom": {
+            "name": "mass_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "reduced",
+                "critical"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "mass_status"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "time_status",
+        "type_info": {
+          "Custom": {
+            "name": "time_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "eol",
+                "critical",
+                "expired"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "time_status"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "time_status_updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "time_status_updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "connection_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "connection_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "a24a7b0d2d4fb5067585ff1fe1d58e63558a33b478e831aeae31bddd95bf8384"
+}

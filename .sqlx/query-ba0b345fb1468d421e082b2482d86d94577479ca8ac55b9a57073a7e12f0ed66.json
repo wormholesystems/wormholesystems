@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from signatures where map_id = map_root($1) and id = any($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ba0b345fb1468d421e082b2482d86d94577479ca8ac55b9a57073a7e12f0ed66"
+}

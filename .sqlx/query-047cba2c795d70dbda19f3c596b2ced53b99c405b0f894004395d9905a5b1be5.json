@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select s.id as \"id!\", s.size,\n                  p.id as \"from_id!\", p.position_x as \"from_x!\", p.position_y as \"from_y!\"\n           from tab_signatures s\n           join map_solar_systems p\n             on p.map_id = s.map_id and p.solar_system_id = s.solar_system_id\n           where s.map_id = $1 and s.\"group\" = 'wormhole' and s.connection_id is null\n             and not exists (\n               select 1 from map_connections o\n               join map_solar_systems x on x.id = o.from_system\n               join map_solar_systems y on y.id = o.to_system\n               where o.wormhole_id = s.wormhole_id and o.map_id <> s.map_id\n                 and x.solar_system_id is not null\n                 and y.solar_system_id is not null\n           )\n           order by p.id, s.signature_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "size",
+        "type_info": {
+          "Custom": {
+            "name": "wormhole_size",
+            "kind": {
+              "Enum": [
+                "xl",
+                "large",
+                "medium",
+                "small"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "from_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_solar_systems",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "from_x!",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "map_solar_systems",
+            "name": "position_x"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "from_y!",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "map_solar_systems",
+            "name": "position_y"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "047cba2c795d70dbda19f3c596b2ced53b99c405b0f894004395d9905a5b1be5"
+}

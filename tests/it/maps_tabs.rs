@@ -1,12 +1,15 @@
-//! Tabs: a map split over several canvases, each a map of its own. What is drawn on one
-//! and scanned on one is that tab's alone; who may see it, and a system's intel, is the map's.
+//! Tabs: a map split over several canvases, each a map of its own. What is drawn on one is
+//! that tab's alone; who may see it, and what is known about a system (its intel, its
+//! signatures, its holes), is the map's.
 
 use crate::common;
 
 use common::map::{connect, ghosting, place_at, scan};
 use common::{SYS_A, SYS_B, SYS_C, member_with_role, world};
 use sqlx::PgPool;
-use wormholesystems::maps::history::{MapIdBody, undo};
+use wormholesystems::maps::connection::{SetConnectionStatus, set_connection_status};
+use wormholesystems::maps::ghost::{ResolveGhostSystem, resolve_ghost_system};
+use wormholesystems::maps::history::{MapIdBody, redo, undo};
 use wormholesystems::maps::map::{GetMap, UpdateMap, get_map, list_maps, update_map};
 use wormholesystems::maps::signatures::list_signatures;
 use wormholesystems::maps::solar_system::{
@@ -17,7 +20,7 @@ use wormholesystems::maps::tabs::{
     CreateTab, DeleteTab, MAX_TABS, RenameTab, ReorderTabs, create_tab, delete_tab, rename_tab,
     reorder_tabs,
 };
-use wormholesystems::maps::{Actor, MapError, MapSystemView, Role, SystemStatus};
+use wormholesystems::maps::{Actor, MapError, MapSystemView, MassStatus, Role, SystemStatus};
 
 async fn tab(pool: &PgPool, actor: Actor, map_id: i64, name: &str) -> i64 {
     create_tab(
@@ -300,21 +303,21 @@ async fn occupy(pool: &PgPool, actor: Actor, map_id: i64, placement: i64, by: Op
 }
 
 #[tokio::test]
-async fn intel_is_all_that_tabs_share_about_a_system() {
+async fn tabs_share_what_is_known_about_a_system() {
     let (pool, _db) = common::db::fresh().await;
     let w = world(&pool).await;
     let thera = tab(&pool, w.owner, w.map_id, "Thera").await;
     place_at(&pool, w.owner, w.map_id, SYS_A, 0.0).await;
     let on_thera = place_at(&pool, w.owner, thera, SYS_A, 400.0).await;
 
-    // A scan stays on the tab it was made on, in either direction.
+    // A scan is the system's: made on one tab, it is on the other, in either direction.
     scan(&pool, w.owner, w.map_id, SYS_A, "ABC-123").await;
-    assert_eq!(
-        scans(&pool, w.owner, thera, SYS_A).await,
-        Vec::<String>::new()
-    );
+    assert_eq!(scans(&pool, w.owner, thera, SYS_A).await, ["ABC-123"]);
     scan(&pool, w.owner, thera, SYS_A, "XYZ-789").await;
-    assert_eq!(scans(&pool, w.owner, w.map_id, SYS_A).await, ["ABC-123"]);
+    assert_eq!(
+        scans(&pool, w.owner, w.map_id, SYS_A).await,
+        ["ABC-123", "XYZ-789"]
+    );
 
     // What is known about the system itself is the map's: set on one tab, it shows on
     // the other.
@@ -339,6 +342,17 @@ async fn intel_is_all_that_tabs_share_about_a_system() {
         (SystemStatus::Hostile, Some("Hard Knocks".into()))
     );
 
+    // One row on the map, not a copy per tab.
+    let rows = sqlx::query!(
+        "select map_id from map_systems where solar_system_id = $1",
+        SYS_A
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].map_id, w.map_id);
+
     // A tab made afterwards knows it too, before it draws the system and once it does.
     let turnur = tab(&pool, w.owner, w.map_id, "Turnur").await;
     place_at(&pool, w.owner, turnur, SYS_A, 0.0).await;
@@ -358,7 +372,7 @@ async fn intel_is_all_that_tabs_share_about_a_system() {
 }
 
 #[tokio::test]
-async fn each_tab_draws_the_unmapped_holes_scanned_on_it() {
+async fn every_tab_that_draws_a_system_draws_its_unmapped_holes() {
     let (pool, _db) = common::db::fresh().await;
     let w = world(&pool).await;
     ghosting(&pool, w.owner, w.map_id).await;
@@ -367,21 +381,38 @@ async fn each_tab_draws_the_unmapped_holes_scanned_on_it() {
     place_at(&pool, w.owner, w.map_id, SYS_A, 0.0).await;
     place_at(&pool, w.owner, thera, SYS_A, 400.0).await;
 
-    // The tab it was scanned on draws the hole. The other knows nothing of it.
+    // A scan is the system's, so both tabs that draw it draw the hole, each its own node
+    // and edge for the one hole.
     scan(&pool, w.owner, thera, SYS_A, "ABC-123").await;
     let other = view(&pool, w.owner, thera).await;
     assert_eq!(other.systems.len(), 2);
     assert_eq!(other.connections.len(), 1);
     let main = view(&pool, w.owner, w.map_id).await;
-    assert_eq!(main.systems.len(), 1);
-    // Only that the same system is over there, and what a route can take: not the ghost.
+    assert_eq!(main.systems.len(), 2);
+    assert_eq!(main.connections.len(), 1);
+    // Of the other tab a route only takes what leads somewhere: not the ghost.
     assert_eq!(main.elsewhere[0].systems, [SYS_A]);
     assert!(main.elsewhere[0].connections.is_empty());
 
-    // The same signature scanned here is this tab's own hole.
-    scan(&pool, w.owner, w.map_id, SYS_A, "ABC-123").await;
-    assert_eq!(view(&pool, w.owner, w.map_id).await.systems.len(), 2);
-    assert_eq!(view(&pool, w.owner, thera).await.systems.len(), 2);
+    // What is known of the hole is one thing: marked on one tab, it shows on the other.
+    set_connection_status(
+        &pool,
+        w.owner,
+        SetConnectionStatus {
+            map_id: thera,
+            connection_id: other.connections[0].id,
+            mass_status: Some(Some(MassStatus::Critical)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let main = view(&pool, w.owner, w.map_id).await;
+    assert_eq!(main.connections[0].mass_status, Some(MassStatus::Critical));
+
+    // A tab that does not draw the system draws nothing for it.
+    let turnur = tab(&pool, w.owner, w.map_id, "Turnur").await;
+    assert!(view(&pool, w.owner, turnur).await.systems.is_empty());
 
     // Turning the setting off on the map reaches the tab's row too.
     update_map(
@@ -407,6 +438,192 @@ async fn each_tab_draws_the_unmapped_holes_scanned_on_it() {
             .map
             .ghost_unlinked_wormholes
     );
+}
+
+/// The solar systems a tab draws, a ghost as `None`, in the order they were placed.
+async fn drawn(pool: &PgPool, map_id: i64) -> Vec<Option<i64>> {
+    sqlx::query_scalar(
+        "select solar_system_id from map_solar_systems where map_id = $1 order by id",
+    )
+    .bind(map_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn ghost_on(pool: &PgPool, map_id: i64) -> i64 {
+    sqlx::query_scalar(
+        "select id from map_solar_systems where map_id = $1 and solar_system_id is null",
+    )
+    .bind(map_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_hole_resolved_on_one_tab_is_resolved_on_every_tab_that_draws_it() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    ghosting(&pool, w.owner, w.map_id).await;
+    let thera = tab(&pool, w.owner, w.map_id, "Thera").await;
+    place_at(&pool, w.owner, w.map_id, SYS_A, 0.0).await;
+    place_at(&pool, w.owner, thera, SYS_A, 400.0).await;
+    scan(&pool, w.owner, w.map_id, SYS_A, "ABC-123").await;
+    assert_eq!(drawn(&pool, w.map_id).await, [Some(SYS_A), None]);
+    assert_eq!(drawn(&pool, thera).await, [Some(SYS_A), None]);
+
+    let resolve = ResolveGhostSystem {
+        map_id: thera,
+        map_solar_system_id: ghost_on(&pool, thera).await,
+        solar_system_id: Some(SYS_B),
+        ..Default::default()
+    };
+    resolve_ghost_system(&pool, w.owner, resolve).await.unwrap();
+    assert_eq!(drawn(&pool, thera).await, [Some(SYS_A), Some(SYS_B)]);
+    assert_eq!(drawn(&pool, w.map_id).await, [Some(SYS_A), Some(SYS_B)]);
+    let main = view(&pool, w.owner, w.map_id).await;
+    assert_eq!(main.connections.len(), 1);
+    let signatures = list_signatures(&pool, w.owner, w.map_id).await.unwrap();
+    assert_eq!(signatures[0].connection_id, Some(main.connections[0].id));
+
+    // One step back takes it back on both, and one forward resolves both again.
+    undo(&pool, w.owner, MapIdBody { map_id: thera })
+        .await
+        .unwrap();
+    assert_eq!(drawn(&pool, thera).await, [Some(SYS_A), None]);
+    assert_eq!(drawn(&pool, w.map_id).await, [Some(SYS_A), None]);
+    redo(&pool, w.owner, MapIdBody { map_id: thera })
+        .await
+        .unwrap();
+    assert_eq!(drawn(&pool, thera).await, [Some(SYS_A), Some(SYS_B)]);
+    assert_eq!(drawn(&pool, w.map_id).await, [Some(SYS_A), Some(SYS_B)]);
+}
+
+#[tokio::test]
+async fn a_hole_resolved_on_one_tab_joins_the_system_another_tab_already_draws() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    ghosting(&pool, w.owner, w.map_id).await;
+    let thera = tab(&pool, w.owner, w.map_id, "Thera").await;
+    place_at(&pool, w.owner, w.map_id, SYS_A, 0.0).await;
+    place_at(&pool, w.owner, w.map_id, SYS_B, 200.0).await;
+    place_at(&pool, w.owner, thera, SYS_A, 400.0).await;
+    scan(&pool, w.owner, thera, SYS_A, "ABC-123").await;
+    assert_eq!(
+        drawn(&pool, w.map_id).await,
+        [Some(SYS_A), Some(SYS_B), None]
+    );
+
+    let resolve = ResolveGhostSystem {
+        map_id: thera,
+        map_solar_system_id: ghost_on(&pool, thera).await,
+        solar_system_id: Some(SYS_B),
+        ..Default::default()
+    };
+    resolve_ghost_system(&pool, w.owner, resolve).await.unwrap();
+    // The main tab had the system: its ghost went into it, and the hole now leads there.
+    assert_eq!(drawn(&pool, w.map_id).await, [Some(SYS_A), Some(SYS_B)]);
+    assert_eq!(view(&pool, w.owner, w.map_id).await.connections.len(), 1);
+
+    undo(&pool, w.owner, MapIdBody { map_id: thera })
+        .await
+        .unwrap();
+    assert_eq!(drawn(&pool, thera).await, [Some(SYS_A), None]);
+    assert_eq!(
+        drawn(&pool, w.map_id).await,
+        [Some(SYS_A), Some(SYS_B), None]
+    );
+}
+
+#[tokio::test]
+async fn a_hole_resolved_on_one_tab_reaches_every_other_tab() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    ghosting(&pool, w.owner, w.map_id).await;
+    let thera = tab(&pool, w.owner, w.map_id, "Thera").await;
+    let turnur = tab(&pool, w.owner, w.map_id, "Turnur").await;
+    // The main tab already draws both ends and the edge between them, so its ghost folds
+    // into that edge, which links the signature there and carries on from there.
+    let a = place_at(&pool, w.owner, w.map_id, SYS_A, 0.0).await;
+    let b = place_at(&pool, w.owner, w.map_id, SYS_B, 200.0).await;
+    connect(&pool, w.owner, w.map_id, a, b).await;
+    place_at(&pool, w.owner, thera, SYS_A, 0.0).await;
+    place_at(&pool, w.owner, turnur, SYS_A, 0.0).await;
+    scan(&pool, w.owner, thera, SYS_A, "ABC-123").await;
+
+    let resolve = ResolveGhostSystem {
+        map_id: thera,
+        map_solar_system_id: ghost_on(&pool, thera).await,
+        solar_system_id: Some(SYS_B),
+        ..Default::default()
+    };
+    resolve_ghost_system(&pool, w.owner, resolve).await.unwrap();
+    assert_eq!(drawn(&pool, w.map_id).await, [Some(SYS_A), Some(SYS_B)]);
+    assert_eq!(drawn(&pool, thera).await, [Some(SYS_A), Some(SYS_B)]);
+    assert_eq!(drawn(&pool, turnur).await, [Some(SYS_A), Some(SYS_B)]);
+}
+
+#[tokio::test]
+async fn a_tab_draws_no_ghost_for_a_hole_another_tab_knows() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    ghosting(&pool, w.owner, w.map_id).await;
+    let thera = tab(&pool, w.owner, w.map_id, "Thera").await;
+    place_at(&pool, w.owner, thera, SYS_A, 0.0).await;
+    scan(&pool, w.owner, thera, SYS_A, "ABC-123").await;
+    let resolve = ResolveGhostSystem {
+        map_id: thera,
+        map_solar_system_id: ghost_on(&pool, thera).await,
+        solar_system_id: Some(SYS_B),
+        ..Default::default()
+    };
+    resolve_ghost_system(&pool, w.owner, resolve).await.unwrap();
+
+    // Drawn afterwards, the system brings no ghost: where that hole leads is known, and
+    // an unknown far side here would say otherwise.
+    place_at(&pool, w.owner, w.map_id, SYS_A, 0.0).await;
+    assert_eq!(drawn(&pool, w.map_id).await, [Some(SYS_A)]);
+
+    // Forgotten on the tab that knew, the hole is unmapped again, on both.
+    undo(&pool, w.owner, MapIdBody { map_id: thera })
+        .await
+        .unwrap();
+    assert_eq!(drawn(&pool, thera).await, [Some(SYS_A), None]);
+    assert_eq!(drawn(&pool, w.map_id).await, [Some(SYS_A), None]);
+}
+
+#[tokio::test]
+async fn intel_written_on_a_tab_outlives_the_tab() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    let thera = tab(&pool, w.owner, w.map_id, "Thera").await;
+    let on_thera = place_at(&pool, w.owner, thera, SYS_A, 0.0).await;
+    occupy(&pool, w.owner, thera, on_thera, Some("Hard Knocks")).await;
+
+    delete_tab(&pool, w.owner, DeleteTab { map_id: thera })
+        .await
+        .unwrap();
+    place_at(&pool, w.owner, w.map_id, SYS_A, 0.0).await;
+    assert_eq!(
+        intel(&pool, w.owner, w.map_id).await,
+        (SystemStatus::Unknown, Some("Hard Knocks".into()))
+    );
+}
+
+#[tokio::test]
+async fn a_system_row_cannot_be_filed_under_a_tab() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    let thera = tab(&pool, w.owner, w.map_id, "Thera").await;
+    let filed = sqlx::query!(
+        "insert into map_systems (map_id, solar_system_id) values ($1, $2)",
+        thera,
+        SYS_A,
+    )
+    .execute(&pool)
+    .await;
+    assert!(filed.is_err());
 }
 
 #[tokio::test]

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select signatures_set_aside(\n             array(select id from signatures where map_id = map_root($1) and id = any($2)))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "signatures_set_aside",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c760d26f1082c318a706c7d19aa4160ffb88b97249467b7583cab06bd33e4aff"
+}

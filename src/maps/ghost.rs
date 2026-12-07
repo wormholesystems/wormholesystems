@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
-use super::command::{CommandOutput, Effect, MapCommand, Sequence, Tx, run};
+use super::command::{CommandOutput, Effect, MapCommand, Sequence, Steps, Tx, run};
 use super::connection::{AddConnection, SetConnectionStatus, fetch_connection_tx, size_between};
 use super::error::{MapError, Result};
 use super::naming::bookmark::is_abyssal_class;
@@ -74,17 +74,16 @@ pub(super) fn free_position(placed: &[(f64, f64)], base: (f64, f64)) -> (f64, f6
 /// Bring the map's ghosts back in line with its scans. A ghost is owed to every wormhole
 /// signature that has nowhere to lead yet, and owed to nothing else: not to a signature
 /// that has been deleted, retyped or unlinked, not to one whose far side has since been
-/// removed, and not at all on a map that has asked for no ghosts.
+/// removed, not to one another tab has drawn to the system it leads to (the far side is
+/// known then, and a ghost here would say it is not), and not at all on a map that has
+/// asked for no ghosts.
 ///
 /// Running this after every command is what makes that hold however the map was changed,
 /// rather than only on the handful of writes that remember to. Returns the undo steps for
 /// what it did, in the order they should run, before the command's own inverse, plus the
 /// events announcing it: reconciliation happens inside somebody else's command, so no
 /// handler knows to announce these changes for it.
-pub(super) async fn reconcile(
-    tx: &mut Tx<'_>,
-    map_id: i64,
-) -> Result<(Vec<MapCommand>, Vec<MapEvent>)> {
+pub(super) async fn reconcile(tx: &mut Tx<'_>, map_id: i64) -> Result<Steps> {
     let wanted = if sqlx::query_scalar!(
         "select ghost_unlinked_wormholes from maps where id = $1",
         map_id,
@@ -115,13 +114,12 @@ pub(super) async fn reconcile(
             undo.push(MapCommand::RemoveRestored(super::restore::RemoveRestored {
                 map_id,
                 system_ids: raised,
-                connection_ids: Vec::new(),
-                signature_ids: Vec::new(),
+                ..Default::default()
             }));
         }
     }
     undo.reverse();
-    Ok((undo, events))
+    Ok(Steps { undo, events })
 }
 
 /// Whether the map raises ghosts for unlinked wormholes (`maps.ghost_unlinked_wormholes`).
@@ -140,7 +138,7 @@ enum Ghosts {
 async fn unclaimed_ghosts(tx: &mut Tx<'_>, map_id: i64, wanted: Ghosts) -> Result<Vec<i64>> {
     Ok(sqlx::query_scalar!(
         r#"select g.id as "id!" from map_solar_systems g
-           join signatures s on s.id = g.raised_by_signature_id
+           join tab_signatures s on s.id = g.raised_by_signature_id and s.map_id = g.map_id
            where g.map_id = $1
              and g.solar_system_id is null
              and not g.is_home and not g.is_pinned and not g.is_rally
@@ -150,6 +148,14 @@ async fn unclaimed_ghosts(tx: &mut Tx<'_>, map_id: i64, wanted: Ghosts) -> Resul
                       select 1 from map_connections c
                       where c.id = s.connection_id
                         and (c.from_system = g.id or c.to_system = g.id)
+                  )
+                  or exists (
+                      select 1 from map_connections o
+                      join map_solar_systems x on x.id = o.from_system
+                      join map_solar_systems y on y.id = o.to_system
+                      where o.wormhole_id = s.wormhole_id and o.map_id <> s.map_id
+                        and x.solar_system_id is not null
+                        and y.solar_system_id is not null
                   ))"#,
         map_id,
         wanted == Ghosts::Wanted,
@@ -187,12 +193,20 @@ async fn drop_ghosts(tx: &mut Tx<'_>, map_id: i64, ids: &[i64]) -> Result<Vec<Ma
 /// Raise a ghost for every wormhole scanned on this map that has nowhere to lead yet.
 async fn raise_unmapped_holes(tx: &mut Tx<'_>, map_id: i64) -> Result<(Vec<i64>, Vec<MapEvent>)> {
     let holes = sqlx::query!(
-        r#"select s.id, s.size,
+        r#"select s.id as "id!", s.size,
                   p.id as "from_id!", p.position_x as "from_x!", p.position_y as "from_y!"
-           from signatures s
+           from tab_signatures s
            join map_solar_systems p
              on p.map_id = s.map_id and p.solar_system_id = s.solar_system_id
            where s.map_id = $1 and s."group" = 'wormhole' and s.connection_id is null
+             and not exists (
+               select 1 from map_connections o
+               join map_solar_systems x on x.id = o.from_system
+               join map_solar_systems y on y.id = o.to_system
+               where o.wormhole_id = s.wormhole_id and o.map_id <> s.map_id
+                 and x.solar_system_id is not null
+                 and y.solar_system_id is not null
+           )
            order by p.id, s.signature_id"#,
         map_id,
     )
@@ -267,7 +281,8 @@ pub(super) async fn apply_add_ghost_system(tx: &mut Tx<'_>, cmd: AddGhostSystem)
     let before = match cmd.signature_pk {
         Some(pk) => {
             let sig = sqlx::query!(
-                "select solar_system_id, connection_id from signatures where id = $1 and map_id = $2",
+                r#"select solar_system_id as "solar_system_id!", connection_id
+                   from tab_signatures where id = $1 and map_id = $2"#,
                 pk,
                 cmd.map_id,
             )
@@ -329,7 +344,7 @@ pub(super) async fn apply_add_ghost_system(tx: &mut Tx<'_>, cmd: AddGhostSystem)
         map_id: cmd.map_id,
         system_ids: vec![ghost.id],
         connection_ids: vec![connection.id],
-        signature_ids: Vec::new(),
+        ..Default::default()
     }));
 
     let mut events = vec![MapEvent::SystemAdded {
@@ -390,6 +405,27 @@ pub struct ResolveGhostSystem {
     pub hangs_off_id: Option<i64>,
 }
 
+/// A ghost on one tab becoming a system, the other tabs left alone. Not an action of its
+/// own: it is what [`ResolveGhostSystem`] does on each of the other tabs, and what an undo
+/// replays, where every tab has a step of its own.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct ResolveGhostHere {
+    pub map_id: i64,
+    pub map_solar_system_id: i64,
+    pub solar_system_id: i64,
+}
+
+impl From<ResolveGhostHere> for ResolveGhostSystem {
+    fn from(cmd: ResolveGhostHere) -> Self {
+        ResolveGhostSystem {
+            map_id: cmd.map_id,
+            map_solar_system_id: cmd.map_solar_system_id,
+            solar_system_id: Some(cmd.solar_system_id),
+            ..Default::default()
+        }
+    }
+}
+
 impl ResolveGhostSystem {
     /// The inverse form: take this node back to being the hole it was drawn as. The scan
     /// and the system it hung off travel with it, because a ghost is not allowed to exist
@@ -426,6 +462,112 @@ pub(super) async fn apply_resolve_ghost_system(
     tx: &mut Tx<'_>,
     cmd: ResolveGhostSystem,
 ) -> Result<Effect> {
+    let map_id = cmd.map_id;
+    // Read before the resolve: a ghost that merges into a placement is gone after it.
+    let raised_by = if cmd.solar_system_id.is_some() {
+        raised_by(tx, map_id, cmd.map_solar_system_id).await?
+    } else {
+        None
+    };
+    let effect = resolve_here(tx, cmd).await?;
+    let Some(signature_pk) = raised_by else {
+        return Ok(effect);
+    };
+    let elsewhere = carry_to_other_tabs(tx, map_id, signature_pk).await?;
+    Ok(effect.with_steps(map_id, elsewhere))
+}
+
+/// The signature a ghost was raised for. `None` for a node that is no ghost, or is gone.
+async fn raised_by(tx: &mut Tx<'_>, map_id: i64, map_solar_system_id: i64) -> Result<Option<i64>> {
+    Ok(sqlx::query_scalar!(
+        "select raised_by_signature_id from map_solar_systems
+         where id = $1 and map_id = $2 and solar_system_id is null",
+        map_solar_system_id,
+        map_id,
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten())
+}
+
+pub(super) async fn apply_resolve_ghost_here(
+    tx: &mut Tx<'_>,
+    cmd: ResolveGhostHere,
+) -> Result<Effect> {
+    // The ghost a step names may have gone since: resolved by another tab's step, or
+    // dropped and raised again under another id by a write elsewhere. Nothing to do then.
+    if raised_by(tx, cmd.map_id, cmd.map_solar_system_id)
+        .await?
+        .is_none()
+    {
+        return Ok(Effect::new(
+            "systems.details",
+            "that hole is no longer a ghost",
+            CommandOutput::None,
+        ));
+    }
+    resolve_here(tx, cmd.into()).await
+}
+
+/// Where a hole leads is known once for the map, but each tab draws it for itself. When
+/// this tab learns it, the ghosts the other tabs raised for the same signature become that
+/// system too, merging into its placement where the tab already has one. Returns the steps
+/// that take them back and the events announcing them.
+///
+/// Only the ghosts that are there now: a tab that draws the system later raises its own.
+pub(super) async fn carry_to_other_tabs(
+    tx: &mut Tx<'_>,
+    map_id: i64,
+    signature_pk: i64,
+) -> Result<Steps> {
+    let leads_to = sqlx::query_scalar!(
+        "select case when f.solar_system_id = s.solar_system_id
+                     then t.solar_system_id else f.solar_system_id end
+         from tab_signatures s
+         join map_connections c on c.id = s.connection_id
+         join map_solar_systems f on f.id = c.from_system
+         join map_solar_systems t on t.id = c.to_system
+         where s.map_id = $1 and s.id = $2",
+        map_id,
+        signature_pk,
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten();
+    let Some(solar_system_id) = leads_to else {
+        return Ok(Steps::default());
+    };
+    let ghosts = sqlx::query!(
+        "select g.map_id, g.id from map_solar_systems g
+         join maps m on m.id = g.map_id
+         where coalesce(m.parent_id, m.id) = map_root($1) and g.map_id <> $1
+           and g.solar_system_id is null and g.raised_by_signature_id = $2
+         order by g.map_id, g.id",
+        map_id,
+        signature_pk,
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let mut steps = Steps::default();
+    for ghost in ghosts {
+        // Boxed: folding a ghost into an edge links its signature, which comes back here,
+        // and may get to a ghost further down this list first.
+        let effect = Box::pin(apply_resolve_ghost_here(
+            tx,
+            ResolveGhostHere {
+                map_id: ghost.map_id,
+                map_solar_system_id: ghost.id,
+                solar_system_id,
+            },
+        ))
+        .await?;
+        steps.absorb(effect);
+    }
+    Ok(steps)
+}
+
+async fn resolve_here(tx: &mut Tx<'_>, cmd: ResolveGhostSystem) -> Result<Effect> {
     let placement = sqlx::query!(
         "select solar_system_id, position_x, position_y, alias,
                 raised_by_signature_id, hangs_off_id
@@ -473,8 +615,7 @@ pub(super) async fn apply_resolve_ghost_system(
         None => None,
     };
     let settled = size_now_settled(tx, &cmd, placement.hangs_off_id, solar_system_id).await?;
-    let (mut undo, mut events) =
-        carry_details(tx, &cmd, settled, surviving, twin.map(|t| t.existing)).await?;
+    let mut steps = carry_details(tx, &cmd, settled, surviving, twin.map(|t| t.existing)).await?;
 
     let effect = if let (Some(target), Some(twin)) = (existing, twin) {
         fold(tx, cmd.map_id, cmd.map_solar_system_id, target, twin, &name).await
@@ -510,16 +651,15 @@ pub(super) async fn apply_resolve_ghost_system(
     }?;
 
     // Where the hole leads is known now, which can say more than its signature's type did.
-    let (retyped, announced) = super::signatures::narrow_types(
+    let retyped = super::signatures::narrow_types(
         tx,
         cmd.map_id,
         super::signatures::Narrow::Placement(surviving),
     )
     .await?;
-    undo.extend(retyped);
-    events.extend(announced);
+    steps.extend(retyped);
 
-    Ok(with_undo_steps(cmd.map_id, undo, effect).emit_all(events))
+    Ok(effect.with_steps(cmd.map_id, steps))
 }
 
 /// The size the hole turns out to have now that both ends are known, when the resolve does
@@ -558,9 +698,8 @@ async fn carry_details(
     settled: Option<WormholeSize>,
     surviving: i64,
     connection: Option<i64>,
-) -> Result<(Vec<MapCommand>, Vec<MapEvent>)> {
-    let mut undo = Vec::new();
-    let mut events = Vec::new();
+) -> Result<Steps> {
+    let mut steps = Steps::default();
     if let Some(alias) = cmd.alias.clone() {
         let effect = super::solar_system::apply_set_alias(
             tx,
@@ -571,8 +710,7 @@ async fn carry_details(
             },
         )
         .await?;
-        undo.extend(effect.inverse);
-        events.extend(effect.events);
+        steps.absorb(effect);
     }
     if cmd.size.is_some()
         || settled.is_some()
@@ -619,11 +757,10 @@ async fn carry_details(
                 },
             )
             .await?;
-            undo.extend(effect.inverse);
-            events.extend(effect.events);
+            steps.absorb(effect);
         }
     }
-    Ok((undo, events))
+    Ok(steps)
 }
 
 /// Put the alias and status back before the node itself goes, so one jump is one undo.
@@ -645,8 +782,8 @@ pub(super) fn with_undo_steps(
 
 /// Back to a ghost. Only the inverse of a resolve gets here, because only it knows which
 /// scan the node was drawn for; a hole with no signature behind it is not a thing the map
-/// can hold. Refuses once the system holds a scan of its own, because those rows hang off
-/// the system id and would be cascaded away by clearing it.
+/// can hold. Refuses once the system holds a scan of its own: those are the map's and
+/// would stay, for a system this tab no longer draws.
 async fn unresolve(
     tx: &mut Tx<'_>,
     cmd: &ResolveGhostSystem,
@@ -662,7 +799,7 @@ async fn unresolve(
         ));
     };
     let signatures = sqlx::query_scalar!(
-        "select count(*) from signatures where map_id = $1 and solar_system_id = $2",
+        "select count(*) from signatures where map_id = map_root($1) and solar_system_id = $2",
         cmd.map_id,
         current,
     )
@@ -689,11 +826,10 @@ async fn unresolve(
         "took that system back off the map",
         CommandOutput::System(Box::new(placed)),
     )
-    .undo_with(MapCommand::ResolveGhostSystem(ResolveGhostSystem {
+    .undo_with(MapCommand::ResolveGhostHere(ResolveGhostHere {
         map_id: cmd.map_id,
         map_solar_system_id: cmd.map_solar_system_id,
-        solar_system_id: Some(current),
-        ..Default::default()
+        solar_system_id: current,
     }))
     .emit(MapEvent::SystemDetailsChanged {
         map_id: cmd.map_id,
@@ -729,7 +865,7 @@ async fn twin_of(tx: &mut Tx<'_>, map_id: i64, ghost_id: i64, target: i64) -> Re
            where c.map_id = $1 and $2 in (c.from_system, c.to_system)
              and not exists (
                  select 1
-                 from signatures s
+                 from tab_signatures s
                  join map_solar_systems origin
                    on origin.id = case when c.from_system = $2 then c.to_system else c.from_system end
                  where s.map_id = d.map_id and s.connection_id = d.id
@@ -759,7 +895,8 @@ async fn fold(
     name: &str,
 ) -> Result<Effect> {
     let scans = sqlx::query_scalar!(
-        "select id from signatures where map_id = $1 and connection_id = $2 order by id",
+        r#"select id as "id!" from tab_signatures
+           where map_id = $1 and connection_id = $2 order by id"#,
         map_id,
         twin.ghost,
     )
@@ -999,7 +1136,6 @@ pub(super) async fn apply_restore_ghost_system(
             is_pinned: false,
             raised_by_signature_id: Some(cmd.raised_by_signature_id),
             hangs_off_id: Some(cmd.hangs_off_id),
-            signatures_pasted_at: None,
             created_at: cmd.created_at,
         },
     )
@@ -1030,23 +1166,22 @@ pub(super) async fn apply_restore_ghost_system(
     .fetch_one(&mut **tx)
     .await?;
 
-    let inverse = MapCommand::ResolveGhostSystem(match merged_into {
-        Some(solar_system_id) => ResolveGhostSystem {
+    let inverse = match merged_into {
+        Some(solar_system_id) => MapCommand::ResolveGhostHere(ResolveGhostHere {
             map_id: cmd.map_id,
             map_solar_system_id: cmd.id,
-            solar_system_id: Some(solar_system_id),
-            ..Default::default()
-        },
+            solar_system_id,
+        }),
         // No edge to say where it went, which a ghost always has: the old answer stands.
-        None => ResolveGhostSystem::unresolve(
+        None => MapCommand::ResolveGhostSystem(ResolveGhostSystem::unresolve(
             cmd.map_id,
             cmd.id,
             Raised {
                 signature_pk: cmd.raised_by_signature_id,
                 from_system: cmd.hangs_off_id,
             },
-        ),
-    });
+        )),
+    };
     let mut events = vec![MapEvent::SystemAdded {
         map_id: cmd.map_id,
         map_solar_system_id: cmd.id,

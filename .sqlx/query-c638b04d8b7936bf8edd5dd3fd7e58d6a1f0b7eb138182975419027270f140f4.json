@@ -1,0 +1,236 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id as \"id!\", map_id as \"map_id!\", solar_system_id as \"solar_system_id!\",\n                  signature_id as \"signature_id!\", \"group\" as \"group!\",\n                  signature_type_id, name, size, mass_status, time_status,\n                  time_status_updated_at, connection_id,\n                  created_at as \"created_at!\", updated_at as \"updated_at!\"\n           from tab_signatures where map_id = $1 order by solar_system_id, signature_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "map_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "map_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "solar_system_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "solar_system_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "signature_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "signature_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "group!",
+        "type_info": {
+          "Custom": {
+            "name": "signature_group",
+            "kind": {
+              "Enum": [
+                "wormhole",
+                "data",
+                "relic",
+                "gas",
+                "combat",
+                "ore",
+                "homefront",
+                "faction_warfare",
+                "unknown"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "group"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "signature_type_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "signature_type_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "size",
+        "type_info": {
+          "Custom": {
+            "name": "wormhole_size",
+            "kind": {
+              "Enum": [
+                "xl",
+                "large",
+                "medium",
+                "small"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "mass_status",
+        "type_info": {
+          "Custom": {
+            "name": "mass_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "reduced",
+                "critical"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "mass_status"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "time_status",
+        "type_info": {
+          "Custom": {
+            "name": "time_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "eol",
+                "critical",
+                "expired"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "time_status"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "time_status_updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "time_status_updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "connection_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "connection_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "updated_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "c638b04d8b7936bf8edd5dd3fd7e58d6a1f0b7eb138182975419027270f140f4"
+}

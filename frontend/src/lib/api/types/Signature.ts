@@ -22,6 +22,7 @@ name: string | null, size: WormholeSize | null, mass_status: MassStatus | null, 
  */
 time_status_updated_at: string | null, 
 /**
- * The connection this signature is one end of, if linked. Only `wormhole` sigs.
+ * The connection this tab draws for the hole this signature is one end of, if any.
+ * Only `wormhole` sigs.
  */
 connection_id: number | null, created_at: string, updated_at: string, };

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select connections_set_aside(\n             array(select id from map_connections where map_id = $1 and id = any($2)))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "connections_set_aside",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d376d69c807380ea5c768a72646038501bfbfee340edc8cd104886beb11444b7"
+}

@@ -172,6 +172,7 @@ pub(super) async fn apply_add_eve_scout_connections(
         system_ids: outcome.system_ids.clone(),
         connection_ids: outcome.connection_ids.clone(),
         signature_ids: outcome.signature_ids.clone(),
+        ..Default::default()
     }));
     effect = effect.undo_with(MapCommand::Sequence(Sequence {
         map_id: cmd.map_id,
@@ -408,8 +409,8 @@ async fn ensure_signature(
         return Ok(());
     }
     let existing = sqlx::query!(
-        r#"select id, "group" as "group: SignatureGroup", connection_id
-           from signatures
+        r#"select id as "id!", "group" as "group!: SignatureGroup", connection_id
+           from tab_signatures
            where map_id = $1 and solar_system_id = $2 and signature_id = $3"#,
         map_id,
         solar_system_id,
@@ -456,7 +457,7 @@ async fn ensure_signature(
     sqlx::query!(
         r#"update signatures
            set "group" = $1, signature_type_id = coalesce(signature_type_id, $2), updated_at = now()
-           where id = $3 and map_id = $4"#,
+           where id = $3 and map_id = map_root($4)"#,
         SignatureGroup::Wormhole,
         type_id,
         existing.id,

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update map_connections set type = $1, updated_at = now()\n         where id = $2 and map_id = $3 and type <> $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "connection_type",
+            "kind": {
+              "Enum": [
+                "wormhole",
+                "stargate"
+              ]
+            }
+          }
+        },
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f64b6d42c369473d04b5ceea6741cd582b165620ba61b2f6f753ccf82963b8e"
+}

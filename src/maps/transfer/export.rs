@@ -144,7 +144,7 @@ async fn export_solarsystems(pool: &PgPool, map_id: i64) -> Result<Vec<Solarsyst
 
     let details = sqlx::query!(
         "select solar_system_id, status, occupying_group, notes
-         from map_solar_system_details where map_id = $1",
+         from map_systems where map_id = map_root($1)",
         map_id,
     )
     .fetch_all(pool)
@@ -204,7 +204,7 @@ async fn export_connections(
     let mut codes: HashMap<i64, String> = HashMap::new();
     let code_rows = sqlx::query!(
         r#"select s.connection_id as "connection_id!", st.signature as "code!"
-           from signatures s
+           from tab_signatures s
            join signature_types st on st.id = s.signature_type_id
            where s.map_id = $1 and s.connection_id is not null and st.signature is not null
            order by s.id"#,
@@ -222,10 +222,12 @@ async fn export_connections(
     }
 
     let rows = sqlx::query!(
-        r#"select c.id, f.solar_system_id as "from_ss?", t.solar_system_id as "to_ss?",
-                  c.type as kind, c.mass_status, c.time_status, c.size,
-                  c.time_status_updated_at, c.created_at, c.preserve_mass
-           from map_connections c
+        r#"select c.id as "id!", f.solar_system_id as "from_ss?",
+                  t.solar_system_id as "to_ss?",
+                  c.type as "kind!", c.mass_status, c.time_status, c.size,
+                  c.time_status_updated_at, c.created_at as "created_at!",
+                  c.preserve_mass as "preserve_mass!"
+           from tab_connections c
            join map_solar_systems f on f.id = c.from_system
            join map_solar_systems t on t.id = c.to_system
            where c.map_id = $1
@@ -267,11 +269,12 @@ async fn export_signatures(
     index_by_connection: Option<&HashMap<i64, i64>>,
 ) -> Result<Vec<SignatureRow>> {
     let rows = sqlx::query!(
-        r#"select s.solar_system_id, s.signature_id, s."group" as sig_group,
+        r#"select s.solar_system_id as "solar_system_id!",
+                  s.signature_id as "signature_id!", s."group" as "sig_group!",
                   st.name as "type_name?", st.signature as "code?", s.name,
                   s.size, s.mass_status, s.time_status, s.time_status_updated_at,
                   s.connection_id
-           from signatures s
+           from tab_signatures s
            left join signature_types st on st.id = s.signature_type_id
            where s.map_id = $1
            order by s.id"#,
@@ -351,7 +354,7 @@ pub async fn transfer_counts(pool: &PgPool, actor: Actor, map_id: i64) -> Result
                (select count(*) from map_access_live a
                 where a.map_id = $1 and a.role <> 'owner') as "access!",
                (select count(*) from (
-                    select solar_system_id from map_solar_system_details where map_id = $1
+                    select solar_system_id from map_systems where map_id = map_root($1)
                     union
                     select solar_system_id from map_solar_systems
                     where map_id = $1 and solar_system_id is not null
@@ -362,7 +365,8 @@ pub async fn transfer_counts(pool: &PgPool, actor: Actor, map_id: i64) -> Result
                 where c.map_id = $1
                   and f.solar_system_id is not null
                   and t.solar_system_id is not null) as "connections!",
-               (select count(*) from signatures s where s.map_id = $1) as "signatures!",
+               (select count(*) from signatures s where s.map_id = map_root($1))
+                 as "signatures!",
                (select count(*) from map_watchlist w where w.map_id = $1)
                + (select count(*) from map_ignored_solar_systems i where i.map_id = $1)
                  as "routes!""#,

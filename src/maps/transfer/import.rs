@@ -13,6 +13,7 @@ use crate::maps::error::{MapError, Result};
 use crate::maps::map::Map;
 use crate::maps::solar_system::MAX_RALLY_POINTS;
 use crate::maps::store;
+use crate::maps::store::wormholes::{EdgeState, HoleState};
 use crate::maps::{
     Actor, AliasScheme, ConnectionType, MapLayout, NamingStrategyKind, Role, SignatureGroup,
     SubjectType, SystemStatus, WormholeSize, signatures,
@@ -373,8 +374,8 @@ async fn import_solarsystems(
 
     let ids: Vec<i64> = importable.keys().copied().collect();
     let existing_details: HashSet<i64> = sqlx::query_scalar!(
-        "select solar_system_id from map_solar_system_details
-         where map_id = $1 and solar_system_id = any($2)",
+        "select solar_system_id from map_systems
+         where map_id = map_root($1) and solar_system_id = any($2)",
         map_id,
         &ids,
     )
@@ -399,9 +400,9 @@ async fn import_solarsystems(
             reason = "sqlx's `as` type override for a typed parameter, not a value conversion"
         )]
         sqlx::query!(
-            "insert into map_solar_system_details
+            "insert into map_systems
                  (map_id, solar_system_id, status, occupying_group, notes)
-             values ($1, $2, $3, $4, $5)
+             values (map_root($1), $2, $3, $4, $5)
              on conflict (map_id, solar_system_id)
              do update set status = excluded.status, occupying_group = excluded.occupying_group,
                  notes = excluded.notes, updated_at = now()",
@@ -436,9 +437,6 @@ async fn import_solarsystems(
             counts.created += 1;
         }
     }
-    // Intel is the map's: its other tabs take it too. Their viewers refetch on the
-    // import's own `HistoryChanged`, so the events are not needed.
-    crate::maps::tabs::share_intel(tx, map_id, &ids).await?;
     Ok(())
 }
 
@@ -539,10 +537,14 @@ async fn import_connections(
             from_system: from,
             to_system: to,
             kind: entry.kind,
-            mass_status: mass,
-            time_status: time,
-            size,
-            preserve_mass: entry.preserve_mass,
+            state: EdgeState {
+                hole: HoleState {
+                    size,
+                    mass_status: mass,
+                    time_status: time,
+                },
+                preserve_mass: entry.preserve_mass,
+            },
             time_status_updated_at: entry.lifetime_updated_at,
             created_at: entry.connected_at,
         };
@@ -567,18 +569,18 @@ async fn import_signatures(
     connection_ids_by_index: &HashMap<i64, i64>,
     counts: &mut SectionCounts,
 ) -> Result<()> {
-    let placed: HashSet<i64> = sqlx::query_scalar!(
-        r#"select solar_system_id as "solar_system_id!" from map_solar_systems
-           where map_id = $1 and solar_system_id is not null"#,
-        map_id,
-    )
-    .fetch_all(&mut **tx)
-    .await?
-    .into_iter()
-    .collect();
+    // A signature is kept for its system whether or not the map draws it; it only has
+    // to be a system there is.
+    let wanted: Vec<i64> = entries.iter().map(|e| e.solarsystem_id).collect();
+    let known: HashSet<i64> =
+        sqlx::query_scalar!("select id from solar_systems where id = any($1)", &wanted,)
+            .fetch_all(&mut **tx)
+            .await?
+            .into_iter()
+            .collect();
 
     let existing: HashSet<(i64, String)> = sqlx::query!(
-        "select solar_system_id, signature_id from signatures where map_id = $1",
+        "select solar_system_id, signature_id from signatures where map_id = map_root($1)",
         map_id,
     )
     .fetch_all(&mut **tx)
@@ -594,8 +596,8 @@ async fn import_signatures(
     let mut claimed = claimed_links(tx, map_id).await?;
 
     for entry in entries {
-        // This app requires the scanner id (it is the natural key), and the system must be
-        // on the map for the signature to hang off.
+        // This app requires the scanner id (it is the natural key), and the system has to
+        // exist.
         let Some(signature_id) = entry
             .signature_id
             .as_deref()
@@ -605,7 +607,7 @@ async fn import_signatures(
             counts.skipped += 1;
             continue;
         };
-        if !placed.contains(&entry.solarsystem_id) {
+        if !known.contains(&entry.solarsystem_id) {
             counts.skipped += 1;
             continue;
         }
@@ -651,9 +653,11 @@ async fn import_signatures(
             group,
             signature_type_id,
             name: entry.raw_type_name.as_deref(),
-            size,
-            mass_status: mass,
-            time_status: time,
+            state: HoleState {
+                size,
+                mass_status: mass,
+                time_status: time,
+            },
             connection_id,
         };
         let id = store::signatures::upsert_by_scanner_id(tx, map_id, &row).await?;
@@ -664,7 +668,8 @@ async fn import_signatures(
             && time.is_some()
         {
             sqlx::query!(
-                "update signatures set time_status_updated_at = $2 where id = $1",
+                "update wormholes w set time_status_updated_at = $2
+                 from signatures s where s.id = $1 and w.id = s.wormhole_id",
                 id,
                 stamp,
             )
@@ -709,8 +714,10 @@ async fn catalog_types(
 /// own link.
 async fn claimed_links(tx: &mut Tx<'_>, map_id: i64) -> Result<HashMap<(i64, i64), String>> {
     Ok(sqlx::query!(
-        "select connection_id, solar_system_id, signature_id from signatures
-         where map_id = $1 and connection_id is not null",
+        r#"select connection_id, solar_system_id as "solar_system_id!",
+                  signature_id as "signature_id!"
+           from tab_signatures
+           where map_id = $1 and connection_id is not null"#,
         map_id,
     )
     .fetch_all(&mut **tx)

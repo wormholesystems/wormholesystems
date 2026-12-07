@@ -568,8 +568,8 @@ async fn cleaning_stale_connections_undoes_as_one_step() {
         .unwrap();
     }
     sqlx::query(
-        "update map_connections set time_status_updated_at = now() - interval '2 hours'
-         where map_id = $1",
+        "update wormholes set time_status_updated_at = now() - interval '2 hours'
+         where id in (select wormhole_id from map_connections where map_id = $1)",
     )
     .bind(w.map_id)
     .execute(&pool)

@@ -1,0 +1,123 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id as \"id!\", from_system as \"from_system!\", to_system as \"to_system!\",\n                  size, mass_status, time_status\n           from tab_connections where map_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "from_system!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "from_system"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "to_system!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "to_system"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "size",
+        "type_info": {
+          "Custom": {
+            "name": "wormhole_size",
+            "kind": {
+              "Enum": [
+                "xl",
+                "large",
+                "medium",
+                "small"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "mass_status",
+        "type_info": {
+          "Custom": {
+            "name": "mass_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "reduced",
+                "critical"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "mass_status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "time_status",
+        "type_info": {
+          "Custom": {
+            "name": "time_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "eol",
+                "critical",
+                "expired"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "time_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "635e9b8ea776688026614fdde6234fab5765e7952d61b68a654ad22a7d175755"
+}

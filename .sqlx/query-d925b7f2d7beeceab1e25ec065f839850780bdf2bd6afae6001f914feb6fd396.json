@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select map_id from map_systems where solar_system_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "map_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_systems",
+            "name": "map_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d925b7f2d7beeceab1e25ec065f839850780bdf2bd6afae6001f914feb6fd396"
+}

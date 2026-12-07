@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select d.notes\n         from map_solar_systems mss\n         left join map_systems d\n             on d.map_id = map_root($1) and d.solar_system_id = mss.solar_system_id\n         where mss.id = $2 and mss.map_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "notes",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "map_systems",
+            "name": "notes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "e4b3b49e676bd93695ef935e2ad281c49e88f033e75af978fdda063d5015111c"
+}

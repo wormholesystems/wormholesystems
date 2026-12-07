@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
 use crate::maps::Actor;
-use crate::maps::command::{CommandOutput, Effect, MapCommand, Sequence, Tx, run};
+use crate::maps::command::{CommandOutput, Effect, MapCommand, Sequence, Steps, Tx, run};
 use crate::maps::connection::SetConnectionStatus;
 use crate::maps::error::{MapError, Result};
+use crate::maps::ghost::carry_to_other_tabs;
 use crate::maps::naming::bookmark::{C1_TO_3, C4_TO_5};
 use crate::maps::store;
 use crate::realtime::MapEvent;
@@ -21,9 +22,9 @@ pub struct LinkSignature {
     pub connection_id: i64,
 }
 
-/// Link a wormhole signature to a connection as one of its ends. Fires the DB sync, which
-/// reconciles the connection and its signatures to the worst state per field (then keeps
-/// them in lock-step). Returns the signature *after* the merge. The signature must be a
+/// Link a wormhole signature to a connection as one of its ends. The signature's hole and
+/// the connection's become one, with the worst state per field (`wormhole_link`). Returns
+/// the signature *after* the merge. The signature must be a
 /// `wormhole`, and the connection must be on this map and have an endpoint in the
 /// signature's system.
 pub async fn link_signature(pool: &PgPool, actor: Actor, cmd: LinkSignature) -> Result<Signature> {
@@ -73,7 +74,7 @@ pub(in crate::maps) async fn narrow_types(
     tx: &mut Tx<'_>,
     map_id: i64,
     which: Narrow,
-) -> Result<(Vec<MapCommand>, Vec<MapEvent>)> {
+) -> Result<Steps> {
     let (connection, placement) = match which {
         Narrow::Connection(id) => (Some(id), None),
         Narrow::Placement(id) => (None, Some(id)),
@@ -83,7 +84,7 @@ pub(in crate::maps) async fn narrow_types(
            set signature_type_id = exact.id, updated_at = now()
            from map_connections c, map_solar_systems f, map_solar_systems t,
                 solar_systems far, signature_types loose, signature_types exact
-           where s.map_id = $1 and c.id = s.connection_id and c.map_id = s.map_id
+           where s.map_id = map_root($1) and c.wormhole_id = s.wormhole_id and c.map_id = $1
              and ($2::bigint is null or c.id = $2)
              and ($3::bigint is null or $3 in (c.from_system, c.to_system))
              and f.id = c.from_system and t.id = c.to_system
@@ -128,7 +129,7 @@ pub(in crate::maps) async fn narrow_types(
             solar_system_id: row.solar_system_id,
         })
         .collect();
-    Ok((undo, events))
+    Ok(Steps { undo, events })
 }
 
 pub(in crate::maps) async fn apply_link_signature(
@@ -150,7 +151,7 @@ pub(in crate::maps) async fn apply_link_signature(
     // can take the connection it really belongs to.
     // The connection's state before the merge raises it, for the undo.
     let connection = sqlx::query!(
-        "select mass_status, time_status, size from map_connections
+        "select mass_status, time_status, size from tab_connections
          where id = $1 and map_id = $2",
         cmd.connection_id,
         cmd.map_id,
@@ -158,23 +159,27 @@ pub(in crate::maps) async fn apply_link_signature(
     .fetch_one(&mut **tx)
     .await?;
     let displaced = sqlx::query_scalar!(
-        "update signatures set connection_id = null, updated_at = now()
-         where map_id = $1 and connection_id = $2 and solar_system_id = $3 and id <> $4
-         returning id",
+        "select id from tab_signatures
+         where map_id = $1 and connection_id = $2 and solar_system_id = $3 and id <> $4",
         cmd.map_id,
         cmd.connection_id,
         sig.solar_system_id,
         cmd.signature_pk,
     )
     .fetch_optional(&mut **tx)
-    .await?;
+    .await?
+    .flatten();
+    if let Some(displaced) = displaced {
+        store::signatures::set_connection(tx, cmd.map_id, displaced, None).await?;
+    }
 
     store::signatures::set_connection(tx, cmd.map_id, cmd.signature_pk, Some(cmd.connection_id))
         .await?;
 
-    let (retyped, _) = narrow_types(tx, cmd.map_id, Narrow::Connection(cmd.connection_id)).await?;
+    let narrow = Narrow::Connection(cmd.connection_id);
+    let retyped = narrow_types(tx, cmd.map_id, narrow).await?.undo;
 
-    // Re-read: the merge trigger may have changed this row's state after the UPDATE.
+    // Re-read: the merge may have changed the state this signature shows.
     let linked = fetch_signature_tx(tx, cmd.map_id, cmd.signature_pk).await?;
     // Undo takes the link back first, so the old life-cycle state goes back onto this
     // signature alone and the connection's own state can be put back beside it. Then the
@@ -220,6 +225,9 @@ pub(in crate::maps) async fn apply_link_signature(
             connection_id: cmd.connection_id,
         })
     }));
+    // Last, so a redo resolves the other tabs' ghosts before this link would again.
+    let elsewhere = carry_to_other_tabs(tx, cmd.map_id, cmd.signature_pk).await?;
+    steps.extend(elsewhere.undo);
     let inverse = MapCommand::Sequence(Sequence {
         map_id: cmd.map_id,
         steps,
@@ -240,7 +248,7 @@ pub(in crate::maps) async fn apply_link_signature(
         CommandOutput::Signature(Box::new(linked)),
     )
     .undo_with(inverse)
-    .emit_all(events))
+    .emit_all(events.into_iter().chain(elsewhere.events)))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]

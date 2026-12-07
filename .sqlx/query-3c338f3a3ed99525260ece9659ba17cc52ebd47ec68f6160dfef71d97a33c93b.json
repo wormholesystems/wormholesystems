@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update signatures set updated_at = now() where id = $1 and map_id = map_root($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3c338f3a3ed99525260ece9659ba17cc52ebd47ec68f6160dfef71d97a33c93b"
+}

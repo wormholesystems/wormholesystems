@@ -83,9 +83,9 @@ async fn cleaning_a_stale_hole_takes_its_scans_and_draws_no_ghost() {
     ghosting(&pool, w.owner, w.map_id).await;
     // Two writes: marking it critical stamps the time, and the second backdates it.
     for sql in [
-        "update map_connections set time_status = 'critical' where id = $1",
-        "update map_connections set time_status_updated_at = now() - interval '2 hours'
-         where id = $1",
+        "update wormholes set time_status = 'critical' where id = (select wormhole_id from map_connections where id = $1)",
+        "update wormholes set time_status_updated_at = now() - interval '2 hours'
+         where id = (select wormhole_id from map_connections where id = $1)",
     ] {
         sqlx::query(sql).bind(hole).execute(&pool).await.unwrap();
     }

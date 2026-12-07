@@ -120,7 +120,7 @@ async fn remove_system_keeps_details() {
     .await
     .unwrap();
     sqlx::query(
-        "insert into map_solar_system_details (map_id, solar_system_id, status) values ($1, $2, 'hostile')",
+        "insert into map_systems (map_id, solar_system_id, status) values ($1, $2, 'hostile')",
     )
     .bind(w.map_id)
     .bind(SYS_A)
@@ -147,7 +147,7 @@ async fn remove_system_keeps_details() {
             .unwrap();
     assert_eq!(placements, 0);
     let details: i64 = sqlx::query_scalar(
-        "select count(*) from map_solar_system_details where map_id = $1 and solar_system_id = $2",
+        "select count(*) from map_systems where map_id = $1 and solar_system_id = $2",
     )
     .bind(w.map_id)
     .bind(SYS_A)
@@ -696,13 +696,13 @@ async fn rallies_of(pool: &PgPool, map_id: i64) -> Vec<i64> {
 /// The intel recorded against a placed system: status, occupier and notes.
 async fn intel_of(pool: &PgPool, map_id: i64) -> Option<(String, Option<String>, Option<String>)> {
     sqlx::query_as(
-        "select status::text, occupying_group, notes from map_solar_system_details
+        "select status::text, occupying_group, notes from map_systems
          where map_id = $1",
     )
     .bind(map_id)
     .fetch_optional(pool)
     .await
-    .expect("query map_solar_system_details")
+    .expect("query map_systems")
 }
 
 /// Status, occupier and notes share one row, and each write touches its own column only:

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into map_systems (map_id, solar_system_id, signatures_pasted_at)\n         values (map_root($1), $2, $3)\n         on conflict (map_id, solar_system_id)\n             do update set signatures_pasted_at = excluded.signatures_pasted_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "73c4f5fb6dc33340bc26974ecd61033b9169f427c177e9e4ab145b770da66318"
+}

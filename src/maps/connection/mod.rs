@@ -1,10 +1,9 @@
 //! Connections between placed systems: adding, removing, and marking the wormhole
 //! life-cycle state of edges. All are Member+ (see [access.md](../../docs/database/access.md)).
 //!
-//! A connection carries its own `mass_status` / `time_status` / `size` so a hole can be
-//! marked massed/EOL before any signature is linked. Once one is linked, the `map_*_sync`
-//! DB triggers (migration 0009) keep connection and signatures in lock-step: worst-wins on
-//! link, verbatim on edit. See the [sync spec](../../docs/database/mapping.md).
+//! A wormhole connection's `mass_status` / `time_status` / `size` are its hole's, which
+//! the signatures linked to it share: one row, so marking either marks both. Linking
+//! merges the two holes, worst value per field. See [mapping.md](../../docs/database/mapping.md#wormholes).
 //!
 //! The clock does part of the marking itself: [`start_lifecycle`] ages wormhole edges to
 //! EOL and critical from how long they have been on the map, and removes the ones too old
@@ -23,6 +22,7 @@ use super::command::{CommandOutput, Effect, MapCommand, Tx, run};
 use super::error::{MapError, Result};
 use super::removal::Removal;
 use super::store::connections::{self, NewConnection};
+use super::store::wormholes;
 
 mod lifecycle;
 mod size;
@@ -67,7 +67,8 @@ pub(super) async fn connections_with_stats(
     connection_id: Option<i64>,
 ) -> sqlx::Result<Vec<MapConnection>> {
     let rows = sqlx::query!(
-        r#"select c.id, c.map_id, c.from_system, c.to_system, c.type as kind,
+        r#"select c.id as "id!", c.map_id as "map_id!", c.from_system as "from_system!",
+                  c.to_system as "to_system!", c.type as "kind!",
                   c.mass_status,
                   c.time_status,
                   c.size,
@@ -75,9 +76,10 @@ pub(super) async fn connections_with_stats(
                    where j.connection_id = c.id) as "jumps_count!",
                   coalesce((select sum(j.mass) from map_connection_jumps j
                             where j.connection_id = c.id), 0)::bigint as "jumps_mass_sum!",
-                  c.preserve_mass, c.time_status_updated_at, c.created_at, c.updated_at,
+                  c.preserve_mass as "preserve_mass!", c.time_status_updated_at,
+                  c.created_at as "created_at!", c.updated_at as "updated_at!",
                   fs.wormhole_class_id as "from_class?", ts.wormhole_class_id as "to_class?"
-           from map_connections c
+           from tab_connections c
            join map_solar_systems fm on fm.id = c.from_system
            left join solar_systems fs on fs.id = fm.solar_system_id
            join map_solar_systems tm on tm.id = c.to_system
@@ -309,22 +311,28 @@ pub(super) async fn apply_set_connection_status(
     let size = cmd.size.unwrap_or(current.size);
     let preserve = cmd.preserve_mass.unwrap_or(current.preserve_mass);
 
+    // The kind first: an edge that becomes a wormhole gets its hole by trigger, and the
+    // state is written to that. A stargate has none, and none of it applies.
     sqlx::query!(
-        "update map_connections
-         set type = $1, mass_status = $2, time_status = $3, size = $4, preserve_mass = $5
-         where id = $6 and map_id = $7",
+        "update map_connections set type = $1, updated_at = now()
+         where id = $2 and map_id = $3 and type <> $1",
         kind,
-        mass,
-        time,
-        size,
-        preserve,
         cmd.connection_id,
         cmd.map_id,
     )
     .execute(&mut **tx)
     .await?;
+    let state = wormholes::EdgeState {
+        hole: wormholes::HoleState {
+            size,
+            mass_status: mass,
+            time_status: time,
+        },
+        preserve_mass: preserve,
+    };
+    wormholes::set_for_connection(tx, cmd.map_id, cmd.connection_id, state, None).await?;
     let connection = fetch_connection_tx(tx, cmd.map_id, cmd.connection_id).await?;
-    // Undo restores every field, since the sync triggers may have moved more than one.
+    // Undo restores every field, since a size lock may have moved more than was asked.
     let inverse = MapCommand::SetConnectionStatus(SetConnectionStatus {
         map_id: cmd.map_id,
         connection_id: cmd.connection_id,

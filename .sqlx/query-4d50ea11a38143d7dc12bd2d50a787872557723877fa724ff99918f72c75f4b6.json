@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select raised_by_signature_id from map_solar_systems\n         where id = $1 and map_id = $2 and solar_system_id is null",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "raised_by_signature_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_solar_systems",
+            "name": "raised_by_signature_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "4d50ea11a38143d7dc12bd2d50a787872557723877fa724ff99918f72c75f4b6"
+}

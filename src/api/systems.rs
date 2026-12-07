@@ -33,6 +33,28 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(set_pinned))
         .routes(routes!(set_notes))
         .routes(routes!(system_details))
+        .routes(routes!(unplaced_system))
+}
+
+/// `GET /api/maps/{id}/systems/unplaced/{solar_system_id}`, a system the tab does not
+/// draw, for the panels: the pilot is in it, and what is scanned there is the map's
+/// whether or not anyone has placed it. The node fields are empty and `id` is 0.
+#[utoipa::path(
+    get,
+    path = "/api/maps/{id}/systems/unplaced/{solar_system_id}",
+    tag = "systems",
+    params(("id" = i64, Path, description = "The map"), ("solar_system_id" = i64, Path, description = "The solar system")),
+    responses((status = 200, body = crate::maps::MapSystemView, description = "OK"), super::MapReadErrors),
+)]
+pub async fn unplaced_system(
+    State(state): State<AppState>,
+    creds: Credentials,
+    Path((map_id, solar_system_id)): Path<(i64, i64)>,
+) -> ApiResult<crate::maps::MapSystemView> {
+    let actor = require_actor(&state.db, &creds).await?;
+    let system =
+        crate::maps::map::unplaced_system(&state.db, actor, map_id, solar_system_id).await?;
+    Ok(Json(system))
 }
 
 /// `POST /api/maps/{id}/systems/resolve-ghost`, say which system a ghost turned out to

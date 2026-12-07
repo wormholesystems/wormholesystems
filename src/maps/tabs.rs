@@ -8,9 +8,10 @@
 //!
 //! What ties the tabs of a map together is deliberately little: who may see them and how
 //! (grants, sharing and each viewer's settings are the parent's), the routes, which run
-//! over every tab's connections, and a system's intel: its status, occupier and notes
-//! ([`share_intel`]). Beyond that a tab only shows which of its systems another tab draws
-//! too: signatures, the holes they raise and aliases are each tab's own.
+//! over every tab's connections, and a system's intel: its status, occupier and notes,
+//! which are the map's own rows (`map_systems`), with its signatures and the holes they
+//! are. Beyond that a tab only shows which of its systems another tab draws too: where a
+//! system sits, its alias and the edges between systems are each tab's own.
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -107,9 +108,9 @@ pub async fn elsewhere(pool: &PgPool, map_id: i64) -> Result<Vec<TabNetwork>> {
     .fetch_all(pool)
     .await?;
     let edges = sqlx::query!(
-        r#"select c.map_id, f.solar_system_id as "from!", t.solar_system_id as "to!",
-                  c.type as kind, c.mass_status, c.time_status
-           from map_connections c
+        r#"select c.map_id as "map_id!", f.solar_system_id as "from!", t.solar_system_id as "to!",
+                  c.type as "kind!", c.mass_status, c.time_status
+           from tab_connections c
            join maps m on m.id = c.map_id
            join map_solar_systems f on f.id = c.from_system
            join map_solar_systems t on t.id = c.to_system
@@ -150,45 +151,28 @@ pub async fn elsewhere(pool: &PgPool, map_id: i64) -> Result<Vec<TabNetwork>> {
     Ok(tabs)
 }
 
-/// A system's intel (status, occupier, notes) is the one thing known about it that every
-/// tab of the map agrees on: after a tab wrote the intel of these systems, write it to
-/// the others. Returns the events for the placements it changed there.
-///
-/// A details row outlives a placement, so a tab is told whether or not it draws the
-/// system right now.
-pub(super) async fn share_intel(
+/// A system's intel (status, occupier, notes) is the map's, one row every tab reads
+/// (`map_systems`). After a tab wrote it, the others that draw the system have to hear:
+/// the events for the placements of the system behind `map_solar_system_id` on the other
+/// tabs.
+pub(super) async fn drawn_elsewhere(
     tx: &mut Tx<'_>,
     map_id: i64,
-    solar_system_ids: &[i64],
+    map_solar_system_id: i64,
 ) -> Result<Vec<MapEvent>> {
-    let changed = sqlx::query!(
-        r#"with shared as (
-               insert into map_solar_system_details
-                   (map_id, solar_system_id, status, occupying_group, notes)
-               select m.id, d.solar_system_id, d.status, d.occupying_group, d.notes
-               from map_solar_system_details d
-               join maps m on coalesce(m.parent_id, m.id) = map_root($1) and m.id <> $1
-               where d.map_id = $1 and d.solar_system_id = any($2)
-               on conflict (map_id, solar_system_id) do update
-                   set status = excluded.status, occupying_group = excluded.occupying_group,
-                       notes = excluded.notes, updated_at = now()
-                   where (map_solar_system_details.status,
-                          map_solar_system_details.occupying_group,
-                          map_solar_system_details.notes)
-                       is distinct from
-                         (excluded.status, excluded.occupying_group, excluded.notes)
-               returning map_id, solar_system_id
-           )
-           select s.map_id as "map_id!", s.id as "id!"
-           from shared c
-           join map_solar_systems s
-             on s.map_id = c.map_id and s.solar_system_id = c.solar_system_id"#,
+    let others = sqlx::query!(
+        r#"select s.map_id, s.id
+           from map_solar_systems here
+           join map_solar_systems s on s.solar_system_id = here.solar_system_id
+           join maps m on m.id = s.map_id
+           where here.id = $2 and here.map_id = $1
+             and coalesce(m.parent_id, m.id) = map_root($1) and s.map_id <> $1"#,
         map_id,
-        solar_system_ids,
+        map_solar_system_id,
     )
     .fetch_all(&mut **tx)
     .await?;
-    Ok(changed
+    Ok(others
         .into_iter()
         .map(|p| MapEvent::SystemDetailsChanged {
             map_id: p.map_id,
@@ -197,24 +181,40 @@ pub(super) async fn share_intel(
         .collect())
 }
 
-/// [`share_intel`] for the system behind one placement.
-pub(super) async fn share_placement_intel(
-    tx: &mut Tx<'_>,
-    map_id: i64,
-    map_solar_system_id: i64,
-) -> Result<Vec<MapEvent>> {
-    let system = sqlx::query_scalar!(
-        "select solar_system_id from map_solar_systems where id = $1 and map_id = $2",
-        map_solar_system_id,
+/// The other tabs of the map this one belongs to.
+pub(super) async fn other_tabs(tx: &mut Tx<'_>, map_id: i64) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar!(
+        "select id from maps where coalesce(parent_id, id) = map_root($1) and id <> $1",
         map_id,
     )
-    .fetch_optional(&mut **tx)
-    .await?
-    .flatten();
-    match system {
-        Some(system) => share_intel(tx, map_id, &[system]).await,
-        None => Ok(Vec::new()),
-    }
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
+/// The events telling every tab that draws this system that what the map knows about it
+/// changed.
+pub(super) async fn drawn_anywhere(
+    tx: &mut Tx<'_>,
+    map_id: i64,
+    solar_system_id: i64,
+) -> Result<Vec<MapEvent>> {
+    let nodes = sqlx::query!(
+        "select s.map_id, s.id
+         from map_solar_systems s
+         join maps m on m.id = s.map_id
+         where coalesce(m.parent_id, m.id) = map_root($1) and s.solar_system_id = $2",
+        map_id,
+        solar_system_id,
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(nodes
+        .into_iter()
+        .map(|p| MapEvent::SystemDetailsChanged {
+            map_id: p.map_id,
+            map_solar_system_id: p.id,
+        })
+        .collect())
 }
 
 fn clean_name(name: &str) -> Result<&str> {
@@ -280,18 +280,6 @@ pub async fn create_tab(pool: &PgPool, actor: Actor, cmd: CreateTab) -> Result<M
         name,
     )
     .fetch_one(&mut *tx)
-    .await?;
-    // The tabs agree on each system's intel, and a new one starts out agreeing.
-    sqlx::query!(
-        "insert into map_solar_system_details
-             (map_id, solar_system_id, status, occupying_group, notes)
-         select $1, solar_system_id, status, occupying_group, notes
-         from map_solar_system_details
-         where map_id = $2",
-        tab.id,
-        root,
-    )
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     announce(root);

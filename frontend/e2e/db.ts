@@ -208,8 +208,9 @@ export async function setThreat(
 export async function ageStaleConnections(mapId: number) {
 	await withDb(async (db) => {
 		await db.query(
-			`update map_connections set time_status_updated_at = now() - interval '2 hours'
-			 where map_id = $1 and time_status = 'critical'`,
+			`update wormholes set time_status_updated_at = now() - interval '2 hours'
+			 where time_status = 'critical'
+			   and id in (select wormhole_id from map_connections where map_id = $1)`,
 			[mapId],
 		);
 	});

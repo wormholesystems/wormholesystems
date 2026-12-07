@@ -216,8 +216,8 @@ invariant. Single-statement actions don't need an explicit transaction.
 - **Invariants:**
   - Unique `(map_id, solar_system_id)` — a second add of the same system → `Conflict`.
   - Adding a system **does not** create or reset its
-    [`map_solar_system_details`](../database/mapping.md#map_solar_system_details); if a
-    details row already exists (system was placed before), it is left intact and resurfaces.
+    [`map_systems`](../database/mapping.md#map_systems); if a
+    row already exists (system was placed before), it is left intact and resurfaces.
   - An unknown `solar_system_id` → `Validation`.
 
 ### Ghost placements (raised by the signature writes)
@@ -271,30 +271,50 @@ dead branches a collapsed hole left behind; clear empties the map back to its an
 Every removal (systems, connections, signatures, the stale clean, the expiry, clearing the
 map) works out what goes in one place, `maps::removal`, with the same rules:
 
-- a system takes its connections, its signatures and the ghosts hanging off it;
-- a connection takes every signature linked to it, at both ends. The hole is gone, and a
-  scan left behind unlinked would only draw a ghost for it again;
+- a system takes its connections, its signatures and the ghosts hanging off it. Its
+  signatures stay while another tab still draws the system;
+- a connection takes the signatures of its hole, at both ends, unless another tab still
+  draws the hole. The hole is gone, and a scan left behind would only draw a ghost for it
+  again;
 - a signature takes the ghost it raised, and its connection once no signature on its side
   still names it;
 - a ghost left without a connection goes. A real system left without one stays, except in
   the stale clean, the expiry and `remove_signatures`, which sweep it (never home, pinned
   or rally, and never the system the removed signatures were in).
 
-Signatures belong to a connection by its id, not by the systems it joins, so of two holes
-between the same pair of systems, removing one leaves the other's scans alone. Everything is
-snapshotted first, so one undo brings all of it back, and each system whose signatures
-changed gets a `SignatureChanged`.
+Signatures belong to a hole, not to the systems it joins, so of two holes between the same
+pair of systems, removing one leaves the other's scans alone. Everything is snapshotted
+first, so one undo brings all of it back, and each system whose signatures changed gets a
+`SignatureChanged`.
+
+What goes with a removed **system** is also set aside in the database (see
+[what a removal sets aside](../database/mapping.md#what-a-removal-sets-aside)), for the
+restore below. A signature or connection removed on its own is not.
+
+### `removed_offer(actor, map_id, solar_system_id) -> Option<RemovedOffer>` / `restore_removed(actor, map_id, solar_system_id) -> count`
+
+A system that is put back on the map comes back empty. The offer says what was set aside
+around it: when, and how many systems, connections and signatures a restore would add.
+`None` when there is nothing.
+
+- **Auth:** `Member`.
+- **Effect of the restore:** every system reachable from the given one through set-aside
+  connections is placed again, at its old position shifted onto the given system's node,
+  with the connections between them and their signatures. What is on the map again is
+  passed over. Nothing to restore → `Conflict`.
+- **Undo:** takes back what came and sets it aside again.
+- **Routes:** `GET /api/maps/{id}/removed?solar_system_id=`, `POST /api/maps/{id}/removed/restore`.
 
 ### `remove_system(actor, map_id, map_solar_system_id)`
 
 - **Auth:** `Member`.
-- **Effect:** delete the `map_solar_systems` row. The DB cascades the system's
-  **signatures** and any **connections** it is an endpoint of, and the command takes the
-  signatures on the *other* side of those connections too: a signature is the record of a
-  hole, so removing where the hole led removes the hole. Its **details persist**.
+- **Effect:** delete the `map_solar_systems` row, with the **connections** it is an
+  endpoint of and the system's **signatures**, and the signatures on the *other* side of
+  those connections too: a signature is the record of a hole, so removing where the hole
+  led removes the hole. All of it is set aside for a restore. Its **details persist**.
 - **Invariants:**
   - The placement, its signatures, and its connections are gone.
-  - Its `map_solar_system_details` row (if any) still exists — round-trips on re-add.
+  - Its `map_systems` row (if any) still exists — round-trips on re-add.
   - Removing a system on a different map, or an id not on this map → `NotFound`.
 
 ### `move_system(actor, map_id, map_solar_system_id, x, y)`
@@ -332,10 +352,10 @@ Mark a connection's wormhole life-cycle state — works whether or not a signatu
 - **Auth:** `Member`.
 - **Validates:** the connection exists on this map (else `NotFound`). Partial update:
   `None` leaves a field unchanged, `Some(None)` clears it to unknown, `Some(Some(v))` sets it.
-- **Effect:** update the row's `mass_status` / `time_status` / `size`. If a signature is
-  linked, the DB trigger **propagates the new state to it (and its sibling) verbatim** — see
-  [the sync spec](../database/mapping.md#keeping-a-connection-and-its-signatures-consistent).
-- **Invariant:** state set here is visible on every group member; downgrades propagate.
+- **Effect:** update the state of the connection's hole (`wormholes`). Its signatures and
+  any other tab's edge for the same hole read that row, so they show it at once. See
+  [the hole model](../database/mapping.md#keeping-a-connection-and-its-signatures-consistent).
+- **Invariant:** a size locked by an identified type wins over the edit.
 
 ### Connection jumps (`add_jump` / `update_jump` / `remove_jump` / `list_jumps`)
 
@@ -392,12 +412,10 @@ and hands the hub's rows to the command; the command never talks to EVE Scout it
 
 ## Tabs
 
-A map can be split over several **tabs**. Each tab is a map of its own underneath: a
-`maps` row whose `parent_id` names the map, with its own systems, connections,
-signatures, intel and history. So everything in this document applies to a tab exactly as
-written, under the tab's id: placing, aliases, pin, home, rally, clear, clean, stale
-sweeps, ghosts, undo and redo all act on one tab and never on another. The same system
-on two tabs is two placements.
+A map can be split over several **tabs**. Each tab is a `maps` row whose `parent_id`
+names the map. A tab has its own canvas: nodes, connections, aliases, pin, home, rally and
+history. Placing, clear, clean, stale sweeps, undo and redo act on one tab. The same
+system on two tabs is two nodes.
 
 The map itself is the first tab, so a map nobody has split is unchanged.
 
@@ -412,13 +430,16 @@ What the tabs of one map share:
 - **Routes.** `get_map` on a tab returns `elsewhere`: the solar system ids the other
   tabs draw and their connections, by solar system id. The client adds those connections
   to its route graph, and marks a system that another tab draws too.
-- **Intel.** `set_status`, `set_occupier` and `set_notes` on a tab write the system's
-  details to every tab of the map, whether or not it draws the system, and so do their
-  undos. A new tab starts with the map's intel. An import into a tab shares the intel
-  it carries the same way.
+- **What is known.** Intel (`set_status`, `set_occupier`, `set_notes`), signatures and
+  the state of wormholes are stored once on the map. A scan pasted on one tab shows on
+  every tab, a hole marked EOL on one is EOL on all that draw it, and each tab that draws
+  a system draws the ghosts of its unmapped holes. Commands tell the other tabs.
+  Where a hole leads is learned once too: resolving a ghost, tracking a jump through a
+  signature or linking one on a tab turns the ghosts the other tabs drew for that
+  signature into the same system, in the same undo step. A tab draws no ghost for a
+  hole another tab has already drawn to its system.
 
-Nothing else crosses: signatures, the ghosts they raise and aliases are each tab's own,
-even for a system two tabs both draw.
+A system's signatures are removed with it only when no other tab still draws it.
 
 `get_map` also returns `root_id` and `tabs` (`id`, `name`, `is_root`, in bar order).
 
@@ -434,19 +455,22 @@ even for a system two tabs both draw.
 
 ## Signatures
 
-Cosmic signatures scanned in a placed system. A `wormhole`-group signature carries the
-hole's `mass_status` / `time_status` / `size` from the scanner and can be **linked** to a
-connection as one of its ends; non-wormhole groups carry none of that. A signature may
+Cosmic signatures scanned in a system. They belong to the map and to the system, not to a
+tab or a node: a system that is not placed anywhere can have signatures, and the panels
+show them when a followed pilot is in it
+(`GET /api/maps/{id}/systems/unplaced/{solar_system_id}`). A `wormhole`-group signature is
+one end of a hole, whose `mass_status` / `time_status` / `size` it shows, and can be
+**linked** to a connection; non-wormhole groups carry none of that. A signature may
 reference a catalog type (`signature_type_id`); `name` holds the raw scanner type name
 when nothing matched.
 
 ### `add_signature(actor, map_id, solar_system_id, signature_id, group, { signature_type_id?, name?, size?, mass_status?, time_status? }) -> Signature`
 
 - **Auth:** `Member`.
-- **Validates:** `signature_id` is 7 chars; the system is **placed** on this map (else
+- **Validates:** `signature_id` is 7 chars; the solar system exists (else
   `Validation`); only a `wormhole` group may carry `size` / `mass` / `time` (else
   `Validation`); a catalog type must belong to the group's category.
-- **Effect:** insert a `signatures` row (unlinked — `connection_id` null).
+- **Effect:** insert a `signatures` row; a wormhole gets a hole of its own.
 - **Invariants:** duplicate `signature_id` in the same `(map, system)` → `Conflict`.
 
 ### `update_signature(actor, map_id, signature_pk, { group?, signature_type_id?, name?, size?, mass_status?, time_status? }) -> Signature`
@@ -456,22 +480,23 @@ when nothing matched.
   the (new) group's category. Partial-update semantics as above.
 - **Effect:** update the row. **Changing the group clears the catalog type, the
   connection link, and any wormhole state** (the legacy category-select behavior),
-  unless a new type comes in the same call. If linked, a state edit **propagates to the
-  connection** (and sibling) verbatim via the trigger.
+  unless a new type comes in the same call. A state edit is written to the hole, so a
+  linked connection and the signature at its other end show it too.
 
 ### `link_signature(actor, map_id, signature_pk, connection_id) -> Signature`
 
 - **Auth:** `Member`.
 - **Validates:** the signature is a `wormhole` (else `Validation`); the connection is on
   this map and **reaches the signature's system** (one of its endpoints is in that system).
-- **Effect:** set `connection_id`, which fires the **merge** — the group reconciles to the
-  worst state per field. Returns the signature *after* the merge.
+- **Effect:** the signature's hole and the connection's become one (`wormhole_link`),
+  with the worst state per field. Returns the signature *after* the merge.
 
 ### `unlink_signature(actor, map_id, signature_pk) -> Signature`
 
 - **Auth:** `Member`.
-- **Effect:** clear `connection_id`. The signature keeps its last state as a standalone
-  scanned wormhole; the connection and any sibling are untouched.
+- **Effect:** the signature gets a hole of its own with a copy of the state
+  (`wormhole_unlink`), so it keeps what it last knew; the connection and any sibling are
+  untouched.
 
 ### `remove_signature(actor, map_id, signature_pk)`
 
@@ -492,12 +517,13 @@ when nothing matched.
 - **Auth:** `Member`. Rows are `{signature_id, group?, signature_type_id?, name?}`, parsed
   by the client (`parseScan`), which maps localized group and site names from every EVE
   client language to their English catalog names before matching.
-- **Validates:** the system is placed; every `signature_id` is 7 chars.
+- **Validates:** the solar system exists; every `signature_id` is 7 chars.
 - **Effect:** upsert-only reconciliation (see the
   [invariants](../database/mapping.md#signatures)): adds new rows, refreshes existing
   ones, preserves wormhole types and links, never deletes, never touches life-cycle
-  state. Deleting vanished rows is the client's explicit `remove_signatures` call. Sets
-  the placement's `signatures_pasted_at` to now (even when nothing in the list changed),
+  state. A pasted id that a removal set aside comes back as it was. Deleting vanished
+  rows is the client's explicit `remove_signatures` call. Sets the system's
+  `signatures_pasted_at` to now (even when nothing in the list changed),
   which the signatures panel shows as the list's age; undo restores the previous time.
 - **Events:** `SignatureChanged` for the system and `SystemDetailsChanged` for its
   placement.

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select s.map_id, s.id\n           from map_solar_systems here\n           join map_solar_systems s on s.solar_system_id = here.solar_system_id\n           join maps m on m.id = s.map_id\n           where here.id = $2 and here.map_id = $1\n             and coalesce(m.parent_id, m.id) = map_root($1) and s.map_id <> $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "map_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_solar_systems",
+            "name": "map_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_solar_systems",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "884de3bc822b0bbb6cb7b945f8ed1ca88e19489b5b06ea73a443063ca4973c5e"
+}

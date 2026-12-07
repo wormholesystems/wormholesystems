@@ -173,7 +173,7 @@ pub enum MapSystemView {
         /// When a scan was last pasted into this system; `None` if nobody has yet. Hand
         /// edits leave it alone.
         signatures_pasted_at: Option<DateTime<Utc>>,
-        // Intel (map_solar_system_details; defaults when no row exists yet).
+        // Intel (map_systems; defaults when no row exists yet).
         status: super::SystemStatus,
         occupying_group: Option<String>,
         // Reference (solar_systems / regions / constellations).

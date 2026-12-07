@@ -20,6 +20,7 @@ pub mod naming;
 pub mod personal_watchlist;
 pub mod presence;
 mod removal;
+pub mod removed;
 pub mod restore;
 pub mod search;
 pub mod signatures;
@@ -185,8 +186,7 @@ text_enum! {
 text_enum! {
     /// A wormhole's remaining mass, worst last. Variant order is the severity order the
     /// [reconcile-on-link merge](../../docs/database/mapping.md) relies on: `max` is the
-    /// worst (= "massed"). Kept in lock-step across a connection and its signatures by the
-    /// `map_*_sync` DB triggers (migration 0009).
+    /// worst (= "massed"). A connection and its signatures share it: it is their hole's.
     pub enum MassStatus as "mass_status" {
         Stable => "stable",
         Reduced => "reduced",
@@ -242,7 +242,7 @@ impl Default for SignatureGroup {
 }
 
 text_enum! {
-    /// A placed system's intel status (`map_solar_system_details.status`), set by users.
+    /// A placed system's intel status (`map_systems.status`), set by users.
     /// Matches the legacy vocabulary: `active` = recent activity seen, `empty` = scanned
     /// and found empty.
     pub enum SystemStatus as "system_status" {

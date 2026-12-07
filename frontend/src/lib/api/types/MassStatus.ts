@@ -3,7 +3,6 @@
 /**
  * A wormhole's remaining mass, worst last. Variant order is the severity order the
  * [reconcile-on-link merge](../../docs/database/mapping.md) relies on: `max` is the
- * worst (= "massed"). Kept in lock-step across a connection and its signatures by the
- * `map_*_sync` DB triggers (migration 0009).
+ * worst (= "massed"). A connection and its signatures share it: it is their hole's.
  */
 export type MassStatus = "stable" | "reduced" | "critical";

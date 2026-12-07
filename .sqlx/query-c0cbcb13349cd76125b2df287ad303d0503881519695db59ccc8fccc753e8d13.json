@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select signatures_pasted_at from map_systems\n         where map_id = map_root($1) and solar_system_id = $2\n         for update",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "signatures_pasted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "map_systems",
+            "name": "signatures_pasted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "c0cbcb13349cd76125b2df287ad303d0503881519695db59ccc8fccc753e8d13"
+}

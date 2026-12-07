@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::command::{CommandOutput, Effect, MapCommand, Sequence, Tx};
+use super::command::{CommandOutput, Effect, MapCommand, Sequence, Steps, Tx};
 use super::connection::{AddConnection, SetConnectionStatus, connect};
 use super::error::{MapError, Result};
 use super::naming::bookmark::is_abyssal_class;
@@ -76,11 +76,12 @@ pub(super) async fn apply_track_jump(tx: &mut Tx<'_>, cmd: TrackJump) -> Result<
              and ((f.solar_system_id = $2 and t.solar_system_id = $3)
                   or (f.solar_system_id = $3 and t.solar_system_id = $2))
              and not exists (
-                 select 1 from signatures s
+                 select 1 from tab_signatures s
                  where s.map_id = c.map_id and s.connection_id = c.id
                    and s.solar_system_id = $2 and s.id <> $4)
            order by exists (
-                 select 1 from signatures s where s.id = $4 and s.connection_id = c.id) desc,
+                 select 1 from tab_signatures s
+                 where s.map_id = c.map_id and s.id = $4 and s.connection_id = c.id) desc,
                c.id
            limit 1"#,
         cmd.map_id,
@@ -117,9 +118,7 @@ pub(super) async fn apply_track_jump(tx: &mut Tx<'_>, cmd: TrackJump) -> Result<
 
     set_status(tx, &cmd, connection_id).await?;
 
-    if let Some(signature_pk) = cmd.signature_pk {
-        link(tx, cmd.map_id, signature_pk, connection_id).await?;
-    }
+    let elsewhere = link_named(tx, &cmd, connection_id).await?;
 
     // Undo walks it back: the signature first, so clearing the link does not fight the
     // connection's own delete, then the edge and the system it brought with it, then the
@@ -129,9 +128,11 @@ pub(super) async fn apply_track_jump(tx: &mut Tx<'_>, cmd: TrackJump) -> Result<
         map_id: cmd.map_id,
         system_ids: added.into_iter().collect(),
         connection_ids: vec![connection_id],
-        signature_ids: Vec::new(),
+        ..Default::default()
     }));
     steps.extend(alias_undo);
+    // Last, so a redo resolves the other tabs' ghosts before this tab would again.
+    steps.extend(elsewhere.undo);
     let inverse = MapCommand::Sequence(Sequence {
         map_id: cmd.map_id,
         steps,
@@ -141,7 +142,7 @@ pub(super) async fn apply_track_jump(tx: &mut Tx<'_>, cmd: TrackJump) -> Result<
         Some(_) => format!("jumped into {target_name}"),
         None => format!("connected {target_name} by jumping it"),
     };
-    let mut events = Vec::new();
+    let mut events = elsewhere.events;
     if let Some(id) = added {
         events.push(MapEvent::SystemAdded {
             map_id: cmd.map_id,
@@ -170,6 +171,16 @@ pub(super) async fn apply_track_jump(tx: &mut Tx<'_>, cmd: TrackJump) -> Result<
     )
     .undo_with(inverse)
     .emit_all(events))
+}
+
+/// Link the signature the pilot named to the new connection, on this tab and on the others
+/// that drew a ghost for it. Returns what takes the other tabs back, and their events.
+async fn link_named(tx: &mut Tx<'_>, cmd: &TrackJump, connection_id: i64) -> Result<Steps> {
+    let Some(signature_pk) = cmd.signature_pk else {
+        return Ok(Steps::default());
+    };
+    link(tx, cmd.map_id, signature_pk, connection_id).await?;
+    super::ghost::carry_to_other_tabs(tx, cmd.map_id, signature_pk).await
 }
 
 /// Put the mass and lifetime the pilot saw on the new connection, if they said.
@@ -246,6 +257,9 @@ async fn link_existing(
         ));
     };
     link(tx, cmd.map_id, signature_pk, connection_id).await?;
+    let elsewhere = super::ghost::carry_to_other_tabs(tx, cmd.map_id, signature_pk).await?;
+    let mut steps = undo_signature(cmd.map_id, before);
+    steps.extend(elsewhere.undo);
     Ok(Effect::new(
         "tracking.linked",
         "matched a jump to a signature",
@@ -253,8 +267,9 @@ async fn link_existing(
     )
     .undo_with(MapCommand::Sequence(Sequence {
         map_id: cmd.map_id,
-        steps: undo_signature(cmd.map_id, before),
+        steps,
     }))
+    .emit_all(elsewhere.events)
     .emit(MapEvent::SignatureChanged {
         map_id: cmd.map_id,
         solar_system_id: from_system,
@@ -362,8 +377,8 @@ pub(super) async fn signature_state(
     pk: i64,
 ) -> Result<SignatureState> {
     let row = sqlx::query!(
-        r#"select "group", signature_type_id, connection_id
-           from signatures where id = $1 and map_id = $2"#,
+        r#"select "group" as "group!", signature_type_id, connection_id
+           from tab_signatures where id = $1 and map_id = $2"#,
         pk,
         map_id,
     )
@@ -422,7 +437,7 @@ pub(super) async fn link(
 ) -> Result<()> {
     sqlx::query!(
         r#"update signatures set "group" = $1, updated_at = now()
-           where id = $2 and map_id = $3 and "group" = 'unknown'"#,
+           where id = $2 and map_id = map_root($3) and "group" = 'unknown'"#,
         SignatureGroup::Wormhole,
         signature_pk,
         map_id,

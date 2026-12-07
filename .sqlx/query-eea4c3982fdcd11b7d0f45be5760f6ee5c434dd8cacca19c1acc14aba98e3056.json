@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into map_connections\n             (id, map_id, from_system, to_system, type, wormhole_id, created_at)\n         overriding system value\n         select distinct on (coalesce(r.wormhole_id, -r.id))\n                r.id, r.map_id, f.id, t.id, r.type, r.wormhole_id, r.created_at\n         from removed_connections r\n         join map_solar_systems f\n           on f.map_id = r.map_id and f.solar_system_id = r.from_solar_system_id\n         join map_solar_systems t\n           on t.map_id = r.map_id and t.solar_system_id = r.to_solar_system_id\n         where r.map_id = $1\n           and r.from_solar_system_id = any($2) and r.to_solar_system_id = any($2)\n           and not exists (\n               select 1 from map_connections c\n               where c.map_id = $1\n                 and (c.id = r.id or c.wormhole_id = r.wormhole_id\n                      or (c.from_system, c.to_system) in ((f.id, t.id), (t.id, f.id)))\n           )\n         order by coalesce(r.wormhole_id, -r.id), r.id\n         returning id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_connections",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "eea4c3982fdcd11b7d0f45be5760f6ee5c434dd8cacca19c1acc14aba98e3056"
+}

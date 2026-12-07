@@ -136,7 +136,7 @@ async fn link_wormhole(pool: &PgPool, w: &common::World, a: i64, b: i64) {
 /// Notes on a third system, which also sits on the ignore list.
 async fn add_intel(pool: &PgPool, w: &common::World) {
     sqlx::query(
-        "insert into map_solar_system_details (map_id, solar_system_id, status, occupying_group, notes)
+        "insert into map_systems (map_id, solar_system_id, status, occupying_group, notes)
          values ($1, $2, 'hostile', 'Bad Corp', 'stay out')
          on conflict (map_id, solar_system_id)
          do update set status = 'hostile', occupying_group = 'Bad Corp', notes = 'stay out'",
@@ -145,7 +145,7 @@ async fn add_intel(pool: &PgPool, w: &common::World) {
     .bind(SYS_C)
     .execute(pool)
     .await
-    .expect("insert map_solar_system_details");
+    .expect("insert map_systems");
     add_ignored_system(
         pool,
         w.owner,
@@ -195,9 +195,9 @@ async fn a_round_trip_reproduces_the_map() {
 
     // The linked signature came across, still linked and still typed.
     let sig = sqlx::query!(
-        r#"select signature_id, signature_type_id, connection_id,
+        r#"select signature_id as "signature_id!", signature_type_id, connection_id,
                   mass_status as "mass_status: MassStatus"
-           from signatures where map_id = $1"#,
+           from tab_signatures where map_id = $1"#,
         map.id,
     )
     .fetch_one(&pool)
@@ -211,7 +211,7 @@ async fn a_round_trip_reproduces_the_map() {
     // Intel without a placement survives as a details row without one.
     let details = sqlx::query!(
         r#"select status as "status: SystemStatus", occupying_group, notes
-           from map_solar_system_details where map_id = $1 and solar_system_id = $2"#,
+           from map_systems where map_id = $1 and solar_system_id = $2"#,
         map.id,
         SYS_C,
     )
@@ -332,8 +332,8 @@ async fn a_legacy_file_imports_with_its_vocabulary_translated() {
     let conn = sqlx::query!(
         r#"select mass_status as "mass_status: MassStatus",
                   time_status as "time_status: TimeStatus",
-                  size as "size: WormholeSize", created_at
-           from map_connections where map_id = $1"#,
+                  size as "size: WormholeSize", created_at as "created_at!"
+           from tab_connections where map_id = $1"#,
         map.id,
     )
     .fetch_one(&pool)
@@ -353,9 +353,9 @@ async fn a_legacy_file_imports_with_its_vocabulary_translated() {
 
     // The id-less legacy signature was skipped; the real one linked and kept its stamp.
     let sigs = sqlx::query!(
-        r#"select signature_id, connection_id, size as "size: WormholeSize",
-                  time_status_updated_at
-           from signatures where map_id = $1"#,
+        r#"select signature_id as "signature_id!", connection_id,
+                  size as "size: WormholeSize", time_status_updated_at
+           from tab_signatures where map_id = $1"#,
         map.id,
     )
     .fetch_all(&pool)
@@ -433,7 +433,7 @@ async fn import_connection_size(pool: &PgPool, content: &str) -> Option<Wormhole
     .await
     .expect("import_map_as_new");
     sqlx::query_scalar!(
-        r#"select size as "size: WormholeSize" from map_connections where map_id = $1"#,
+        r#"select size as "size: WormholeSize" from tab_connections where map_id = $1"#,
         map.id,
     )
     .fetch_one(pool)
@@ -503,7 +503,7 @@ async fn a_linked_signature_type_wins_over_the_connection_type() {
     .await
     .unwrap();
     let size = sqlx::query_scalar!(
-        r#"select size as "size: WormholeSize" from map_connections where map_id = $1"#,
+        r#"select size as "size: WormholeSize" from tab_connections where map_id = $1"#,
         map.id,
     )
     .fetch_one(&pool)
@@ -980,7 +980,7 @@ async fn an_expired_hole_round_trips_as_expired() {
     .await
     .unwrap();
     let status = sqlx::query_scalar!(
-        r#"select time_status as "time_status: TimeStatus" from map_connections
+        r#"select time_status as "time_status: TimeStatus" from tab_connections
            where map_id = $1"#,
         map.id,
     )

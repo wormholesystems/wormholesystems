@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select exists(\n                         select 1 from signatures\n                         where map_id = map_root($1) and solar_system_id = $2\n                           and signature_id = $3\n                     )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9231c86c784fe9edf10b2e847eb7350120dcfd399cc00bf875cdfb33dca6c9f0"
+}

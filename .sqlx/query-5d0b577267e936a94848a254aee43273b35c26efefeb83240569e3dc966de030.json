@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select time_status as \"time_status: TimeStatus\" from tab_connections\n           where map_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "time_status: TimeStatus",
+        "type_info": {
+          "Custom": {
+            "name": "time_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "eol",
+                "critical",
+                "expired"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "time_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "5d0b577267e936a94848a254aee43273b35c26efefeb83240569e3dc966de030"
+}
