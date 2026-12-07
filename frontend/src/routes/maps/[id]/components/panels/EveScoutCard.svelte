@@ -18,6 +18,7 @@
 	import SortHeader from '$lib/components/SortHeader.svelte';
 	import RouteOriginBadge from './RouteOriginBadge.svelte';
 	import SystemMenu from '../system-menu/SystemMenu.svelte';
+	import SystemName from '../system-menu/SystemName.svelte';
 	import SystemMenuButton from '../system-menu/SystemMenuButton.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Tabs from '$lib/components/ui/tabs';
@@ -235,9 +236,9 @@
 								/>
 								<Hint text={row.system?.name} clippedOnly focusable={false}>
 									{#snippet child({ props })}
-										<span class="truncate" {...props}>
+										<SystemName solarSystemId={row.system?.id} {...props}>
 											{row.system?.name ?? '…'}
-										</span>
+										</SystemName>
 									{/snippet}
 								</Hint>
 							</span>

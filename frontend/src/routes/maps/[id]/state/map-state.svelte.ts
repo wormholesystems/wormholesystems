@@ -226,6 +226,15 @@ export class MapState {
 		this.#activeId = null;
 		this.unplacedId = solarSystemId;
 	}
+	/**
+	 * Turn the panels to a solar system: to its node where this tab draws it, else to the
+	 * system off the map, which is the map's members' to read.
+	 */
+	showSystem(id: number) {
+		const node = this.systems.all.find((s) => solarSystemId(s) === id);
+		if (node) this.activeId = node.id;
+		else if (this.signedIn) this.showUnplaced(id);
+	}
 	// When set, a search pick also connects the new placement to this node.
 	linkFrom = $state<number | null>(null);
 	// When set, a search pick says which system this ghost placement turned out to be,

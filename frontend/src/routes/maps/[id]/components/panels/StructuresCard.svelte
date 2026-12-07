@@ -48,6 +48,7 @@
 	import type { MapState } from '../../state/map-state.svelte';
 	import { routeBatch } from '../../state/route-batch.svelte';
 	import SystemMenu from '../system-menu/SystemMenu.svelte';
+	import SystemName from '../system-menu/SystemName.svelte';
 	import SystemMenuButton from '../system-menu/SystemMenuButton.svelte';
 	import RouteOriginBadge from './RouteOriginBadge.svelte';
 	import RoutePopover from './RoutePopover.svelte';
@@ -211,10 +212,10 @@
 				focusable={false}
 			>
 				{#snippet child({ props })}
-					<span class="truncate" {...props} data-testid="structure-system">
+					<SystemName solarSystemId={row.solar_system_id} {...props} data-testid="structure-system">
 						{#if alias}<span class="font-medium">{alias}</span> ·
 						{/if}{row.system_name}
-					</span>
+					</SystemName>
 				{/snippet}
 			</Hint>
 		{/if}

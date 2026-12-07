@@ -10,8 +10,16 @@
 	import StaticDetails from '$lib/components/StaticDetails.svelte';
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import { destClassMeta } from '$lib/map/classes';
+	import SystemName from '../system-menu/SystemName.svelte';
 
-	let { system }: { system: SystemSearchResult } = $props();
+	let {
+		system,
+		link = false,
+	}: {
+		system: SystemSearchResult;
+		/** In a panel the name turns the panels to the system; in a picker the row is the pick. */
+		link?: boolean;
+	} = $props();
 
 	const sov = $derived(system.sovereignty);
 </script>
@@ -21,7 +29,11 @@
 	security={system.security}
 	class="truncate text-xs"
 />
-<span class="min-w-0 truncate text-foreground">{system.name}</span>
+{#if link}
+	<SystemName solarSystemId={system.id} class="text-foreground">{system.name}</SystemName>
+{:else}
+	<span class="min-w-0 truncate text-foreground">{system.name}</span>
+{/if}
 <span class="min-w-0 truncate text-xs text-muted-foreground">{system.region}</span>
 {#if system.statics.length > 0 || system.effect_name}
 	<span class="flex items-center justify-end gap-1">

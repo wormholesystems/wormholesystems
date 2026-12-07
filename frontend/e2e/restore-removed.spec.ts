@@ -99,3 +99,25 @@ test('a link to a system the map does not draw opens its signatures', async ({ p
 	await expect(page).toHaveURL(new RegExp(`system=${J122515}`));
 	await expect(page.getByTestId('unplaced-system')).toHaveCount(0);
 });
+
+test('a system name in a panel turns the panels to that system', async ({ page, api }) => {
+	const mapId = await createMap(api, 'E2E System Name');
+	await addSystem(api, mapId, J122515, { x: 200, y: 200 });
+	await addSystem(api, mapId, JITA, { x: 500, y: 200 });
+	await gotoApp(page, `/maps/${mapId}`);
+
+	// Not drawn: its signatures open all the same.
+	const amarr = page.getByTestId('watchlist-row').filter({ hasText: 'Amarr' });
+	await amarr.getByTestId('system-name').click();
+	await expect(page.getByTestId('unplaced-system')).toContainText('Amarr is not on this map');
+	// Routes start from it, as they do from a selected node.
+	await expect(amarr.getByTestId('jump-badge')).toHaveText('0j');
+
+	// Drawn: its node is selected.
+	const jita = page.getByTestId('watchlist-row').filter({ hasText: 'Jita' });
+	await jita.getByTestId('system-name').click();
+	await expect(page.getByTestId('unplaced-system')).toHaveCount(0);
+	await expect(page).toHaveURL(new RegExp(`system=${JITA}`));
+	await expect(jita.getByTestId('jump-badge')).toHaveText('0j');
+	await expect(amarr.getByTestId('jump-badge')).toHaveText('11j');
+});
