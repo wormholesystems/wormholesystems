@@ -81,3 +81,21 @@ test('following a pilot into a system that is not on the map shows its signature
 	await expect(page.getByTestId('sig-row')).toHaveCount(1);
 	await ctx.close();
 });
+
+test('a link to a system the map does not draw opens its signatures', async ({ page, api }) => {
+	const mapId = await createMap(api, 'E2E Unplaced Link');
+	await addSystem(api, mapId, J122515, { x: 200, y: 200 });
+	const added = await api.post(`/api/maps/${mapId}/signatures/add`, {
+		data: { map_id: mapId, solar_system_id: JITA, signature_id: 'XYZ-789', group: 'relic' },
+	});
+	expect(added.ok()).toBe(true);
+
+	await gotoApp(page, `/maps/${mapId}?system=${JITA}`);
+	await expect(page.getByTestId('unplaced-system')).toContainText('Jita is not on this map');
+	await expect(page.getByTestId('sig-row')).toContainText('XYZ-789');
+
+	// Picking a node takes the link along, as it does for any system.
+	await page.getByTestId('system-node').click();
+	await expect(page).toHaveURL(new RegExp(`system=${J122515}`));
+	await expect(page.getByTestId('unplaced-system')).toHaveCount(0);
+});

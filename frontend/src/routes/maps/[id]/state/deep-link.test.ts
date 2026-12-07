@@ -9,11 +9,19 @@ const systems = [
 ] as MapSystemView[];
 
 describe('deepLinkTarget', () => {
-	it('resolves the param to its node, ignoring ghosts and strangers', () => {
-		expect(deepLinkTarget(systems, '30000142')).toBe(1);
-		expect(deepLinkTarget(systems, '30009999')).toBeNull();
+	it('resolves the param to its node', () => {
+		expect(deepLinkTarget(systems, '30000142')).toEqual({ node: 1 });
+	});
+
+	it('resolves a system the tab does not draw to the system itself', () => {
+		expect(deepLinkTarget(systems, '30002187')).toEqual({ unplaced: 30002187 });
+	});
+
+	it('ignores what names no solar system', () => {
 		expect(deepLinkTarget(systems, null)).toBeNull();
 		expect(deepLinkTarget(systems, 'jita')).toBeNull();
+		expect(deepLinkTarget(systems, '2')).toBeNull();
+		expect(deepLinkTarget(systems, '30000142.5')).toBeNull();
 	});
 });
 

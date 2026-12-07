@@ -274,12 +274,15 @@ export class MapState {
 		const drawn = this.systemsView.find((s) => s.kind === 'system' && s.solar_system_id === id);
 		return drawn ?? this.unplacedQuery.data ?? null;
 	});
+	/**
+	 * The solar system the panels are about, whether the tab draws it or not: what routes
+	 * start from and what "the selected system" means to a panel. Null for a ghost.
+	 */
+	shownSolarSystemId = $derived(
+		this.activeSystem ? solarSystemId(this.activeSystem) : this.unplacedId,
+	);
 	routeOrigin = $derived.by(() =>
-		routeOrigin(
-			this.route.fromId,
-			this.activeSystem ? solarSystemId(this.activeSystem) : null,
-			this.characters.mine,
-		),
+		routeOrigin(this.route.fromId, this.shownSolarSystemId, this.characters.mine),
 	);
 
 	// One derived per field, so the object below is rebuilt only when a routing setting
