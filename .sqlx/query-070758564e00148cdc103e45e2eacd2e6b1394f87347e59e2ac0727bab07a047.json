@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id as \"id!\" from map_connections\n               where map_id = $1 and (from_system = any($2) or to_system = any($2))\n               union\n               select s.connection_id as \"id!\" from tab_signatures s\n               where s.map_id = $1 and s.id = any($3) and s.connection_id is not null\n                 and not exists (\n                     select 1 from tab_signatures o\n                     where o.map_id = $1\n                       and o.connection_id = s.connection_id\n                       and o.solar_system_id = s.solar_system_id\n                       and not (o.id = any($3))\n                 )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "070758564e00148cdc103e45e2eacd2e6b1394f87347e59e2ac0727bab07a047"
+}

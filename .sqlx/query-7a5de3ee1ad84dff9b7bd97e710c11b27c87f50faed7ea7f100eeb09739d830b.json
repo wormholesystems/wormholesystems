@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update wormholes w\n         set size = $3, mass_status = $4, time_status = $5, preserve_mass = $7,\n             time_status_updated_at = coalesce($6, w.time_status_updated_at)\n         from map_connections c\n         where c.id = $2 and c.map_id = $1 and w.id = c.wormhole_id\n           and (w.size, w.mass_status, w.time_status, w.preserve_mass)\n               is distinct from ($3, $4, $5, $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        {
+          "Custom": {
+            "name": "wormhole_size",
+            "kind": {
+              "Enum": [
+                "xl",
+                "large",
+                "medium",
+                "small"
+              ]
+            }
+          }
+        },
+        {
+          "Custom": {
+            "name": "mass_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "reduced",
+                "critical"
+              ]
+            }
+          }
+        },
+        {
+          "Custom": {
+            "name": "time_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "eol",
+                "critical",
+                "expired"
+              ]
+            }
+          }
+        },
+        "Timestamptz",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7a5de3ee1ad84dff9b7bd97e710c11b27c87f50faed7ea7f100eeb09739d830b"
+}

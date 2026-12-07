@@ -126,7 +126,7 @@
 		>
 			{#if r}
 				<SystemMenu system={r} class={SYSTEM_CELLS_4}>
-					<SystemRow system={r} />
+					<SystemRow system={r} link />
 				</SystemMenu>
 			{:else}
 				<span class="col-span-4 truncate text-muted-foreground">

@@ -38,17 +38,14 @@ pub struct PlacementRow {
     pub raised_by_signature_id: Option<i64>,
     #[serde(default)]
     pub hangs_off_id: Option<i64>,
-    /// Comes back with the signatures, so the panel still says how old they are.
-    #[serde(default)]
-    pub signatures_pasted_at: Option<DateTime<Utc>>,
     /// When it was first placed, so an undo does not make it new. Absent from snapshots
     /// taken before it was kept, which come back as placed now.
     #[serde(default)]
     pub created_at: Option<DateTime<Utc>>,
 }
 
-/// A placement that is not on the map yet. Home, rally and the paste time are earned on the
-/// map, never brought along, so a new row starts without them.
+/// A placement that is not on the map yet. Home and rally are earned on the map, never
+/// brought along, so a new row starts without them.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NewPlacement<'a> {
     pub solar_system_id: Option<i64>,
@@ -159,7 +156,7 @@ pub(crate) async fn snapshot(
         PlacementRow,
         r#"select id, solar_system_id, position_x, position_y, alias, is_home, is_rally,
                   rallied_at, is_pinned, raised_by_signature_id, hangs_off_id,
-                  signatures_pasted_at, created_at as "created_at?"
+                  created_at as "created_at?"
            from map_solar_systems where map_id = $1 and id = any($2)"#,
         map_id,
         ids,
@@ -168,9 +165,8 @@ pub(crate) async fn snapshot(
     .await?)
 }
 
-/// Put a snapshotted placement back under its own id, so the connections and signatures
-/// restored with it still line up. A row that is somehow back already is left alone.
-/// Put a placement back under its own id. Returns whether it had to be: a snapshot can
+/// Put a snapshotted placement back under its own id, so the connections restored with it
+/// still line up. Returns whether it had to be: a snapshot can
 /// carry a placement that never went, and the caller undoing this restore must take back
 /// only what it actually put.
 pub(crate) async fn reinsert(tx: &mut Tx<'_>, map_id: i64, row: &PlacementRow) -> Result<bool> {
@@ -178,11 +174,11 @@ pub(crate) async fn reinsert(tx: &mut Tx<'_>, map_id: i64, row: &PlacementRow) -
         "insert into map_solar_systems
              (id, map_id, solar_system_id, position_x, position_y, alias,
               is_home, rallied_at, is_pinned, raised_by_signature_id, hangs_off_id,
-              signatures_pasted_at, created_at)
+              created_at)
          overriding system value
          values ($1, $2, $3, $4, $5, $6, $7,
-                 coalesce($8, case when $9 then now() end), $10, $11, $12, $13,
-                 coalesce($14, now()))
+                 coalesce($8, case when $9 then now() end), $10, $11, $12,
+                 coalesce($13, now()))
          on conflict (id) do nothing",
         row.id,
         map_id,
@@ -196,7 +192,6 @@ pub(crate) async fn reinsert(tx: &mut Tx<'_>, map_id: i64, row: &PlacementRow) -
         row.is_pinned,
         row.raised_by_signature_id,
         row.hangs_off_id,
-        row.signatures_pasted_at,
         row.created_at,
     )
     .execute(&mut **tx)
@@ -252,9 +247,21 @@ pub(crate) async fn move_many_unpinned(
     Ok(())
 }
 
-/// Take these placements off the map, whatever they are. Their connections and signatures
-/// go with them by the foreign keys.
+/// Take these placements off the map, whatever they are. Their connections go with them
+/// by the foreign keys, and what a system's node takes with it is set aside by trigger
+/// (see `maps::removed`).
+///
+/// The ghosts first, in a statement of their own: setting a system's signatures aside
+/// deletes the ghosts they raised, and a row may not be deleted twice in one statement.
 pub(crate) async fn delete(tx: &mut Tx<'_>, map_id: i64, ids: &[i64]) -> Result<()> {
+    sqlx::query!(
+        "delete from map_solar_systems
+         where map_id = $1 and id = any($2) and solar_system_id is null",
+        map_id,
+        ids,
+    )
+    .execute(&mut **tx)
+    .await?;
     sqlx::query!(
         "delete from map_solar_systems where map_id = $1 and id = any($2)",
         map_id,

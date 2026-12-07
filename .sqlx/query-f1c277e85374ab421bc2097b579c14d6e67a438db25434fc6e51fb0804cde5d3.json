@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select size as \"size: WormholeSize\" from tab_connections where map_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "size: WormholeSize",
+        "type_info": {
+          "Custom": {
+            "name": "wormhole_size",
+            "kind": {
+              "Enum": [
+                "xl",
+                "large",
+                "medium",
+                "small"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "size"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "f1c277e85374ab421bc2097b579c14d6e67a438db25434fc6e51fb0804cde5d3"
+}

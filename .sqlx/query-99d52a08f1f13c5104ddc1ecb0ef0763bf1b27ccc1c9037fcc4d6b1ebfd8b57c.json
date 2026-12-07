@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select status as \"status: SystemStatus\", occupying_group, notes\n           from map_systems where map_id = $1 and solar_system_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status: SystemStatus",
+        "type_info": {
+          "Custom": {
+            "name": "system_status",
+            "kind": {
+              "Enum": [
+                "unknown",
+                "friendly",
+                "hostile",
+                "active",
+                "unscanned",
+                "empty"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "map_systems",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "occupying_group",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "map_systems",
+            "name": "occupying_group"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "notes",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "map_systems",
+            "name": "notes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "99d52a08f1f13c5104ddc1ecb0ef0763bf1b27ccc1c9037fcc4d6b1ebfd8b57c"
+}

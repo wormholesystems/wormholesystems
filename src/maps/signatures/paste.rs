@@ -5,15 +5,17 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
-use crate::maps::command::{CommandOutput, Effect, MapCommand, Tx, run};
+use crate::maps::command::{CommandOutput, Effect, MapCommand, Sequence, Tx, run};
 use crate::maps::error::Result;
+use crate::maps::restore::RemoveRestored;
 use crate::maps::store;
 use crate::maps::store::signatures::NewSignature;
+use crate::maps::store::wormholes::HoleState;
 use crate::maps::{Actor, SignatureGroup};
 use crate::realtime::MapEvent;
 
 use super::{
-    RestoreSignatures, category_id_for, ensure_system_placed, is_wormhole, validate_signature_id,
+    RestoreSignatures, category_id_for, ensure_system_exists, is_wormhole, validate_signature_id,
 };
 
 /// One row of a parsed scanner paste. `group` is `None` when the scanner line carried no
@@ -63,7 +65,6 @@ struct PastedFields {
     group: SignatureGroup,
     type_id: Option<i64>,
     name: Option<String>,
-    clear_link: bool,
 }
 
 fn merge_paste(
@@ -90,14 +91,10 @@ fn merge_paste(
     } else {
         pasted.name.clone().or(existing_name)
     };
-    // Recategorizing a hole into a site drops the link (legacy rule); the connection
-    // itself stays on the map.
-    let clear_link = pasted.group.is_some_and(|g| !is_wormhole(g));
     PastedFields {
         group,
         type_id,
         name,
-        clear_link,
     }
 }
 
@@ -105,14 +102,17 @@ pub(in crate::maps) async fn apply_paste_signatures(
     tx: &mut Tx<'_>,
     cmd: PasteSignatures,
 ) -> Result<Effect> {
-    ensure_system_placed(tx, cmd.map_id, cmd.solar_system_id).await?;
+    ensure_system_exists(tx, cmd.solar_system_id).await?;
     // Snapshot the whole system: a paste both edits existing rows and adds new ones. The
     // rows come back locked, and the loop below reads them from here.
     let snapshot =
         store::signatures::snapshot_system_for_update(tx, cmd.map_id, cmd.solar_system_id).await?;
+    let (revived, refreshed) = revive(tx, &cmd).await?;
+    let live = refreshed.as_deref().unwrap_or(&snapshot);
+
     // Each scanner id as it stands while the paste goes, so a line repeated within the
     // paste merges into the row the first one wrote.
-    let mut current: HashMap<String, Current> = snapshot
+    let mut current: HashMap<String, Current> = live
         .iter()
         .map(|s| {
             (
@@ -133,7 +133,7 @@ pub(in crate::maps) async fn apply_paste_signatures(
         pasted_at: None,
     };
 
-    let (placement_id, pasted_at) = stamp_pasted(tx, cmd.map_id, cmd.solar_system_id).await?;
+    let (stamped, pasted_at) = stamp_pasted(tx, cmd.map_id, cmd.solar_system_id).await?;
     restore.pasted_at = pasted_at;
 
     // Every catalog type the merge may ask about, pasted or kept, in one lookup.
@@ -180,16 +180,15 @@ pub(in crate::maps) async fn apply_paste_signatures(
             fitting_type,
         );
 
+        // A hole recategorized into a site lets go of its hole, and so of its link, by
+        // trigger; the connection itself stays on the map.
         sqlx::query!(
             r#"update signatures
-               set "group" = $1, signature_type_id = $2, name = $3,
-                   connection_id = case when $4 then null else connection_id end,
-                   updated_at = now()
-               where id = $5"#,
+               set "group" = $1, signature_type_id = $2, name = $3, updated_at = now()
+               where id = $4"#,
             merged.group,
             merged.type_id,
             merged.name.as_deref(),
-            merged.clear_link,
             existing.id,
         )
         .execute(&mut **tx)
@@ -206,41 +205,73 @@ pub(in crate::maps) async fn apply_paste_signatures(
         CommandOutput::None,
     )
     .entries(count)
-    .undo_with(MapCommand::RestoreSignatures(restore))
+    .undo_with(undo_paste(restore, revived))
     .emit(MapEvent::SignatureChanged {
         map_id: cmd.map_id,
         solar_system_id: cmd.solar_system_id,
     })
-    .emit(MapEvent::SystemDetailsChanged {
-        map_id: cmd.map_id,
-        map_solar_system_id: placement_id,
-    }))
+    .emit_all(stamped))
 }
 
-/// Mark the system's list as just pasted, returning its placement and the time it held
-/// before. Only a paste moves this: it says when the list last matched a scan, which a
-/// hand edit does not. Undo puts the previous time back with the previous list.
+/// A pasted id that was set aside when its system was taken off the map is the same
+/// signature still there: it comes back with what was known of it. Called after the
+/// snapshot was taken, so the snapshot is the list without them. Returns the rows that
+/// came back and, when any did, the system's list as it then stands.
+async fn revive(
+    tx: &mut Tx<'_>,
+    cmd: &PasteSignatures,
+) -> Result<(Vec<i64>, Option<Vec<store::signatures::SignatureRow>>)> {
+    let pasted_ids: Vec<String> = cmd
+        .signatures
+        .iter()
+        .map(|s| s.signature_id.trim().to_owned())
+        .collect();
+    let revived =
+        crate::maps::removed::revive_pasted(tx, cmd.map_id, cmd.solar_system_id, &pasted_ids)
+            .await?;
+    if revived.is_empty() {
+        return Ok((revived, None));
+    }
+    let list =
+        store::signatures::snapshot_system_for_update(tx, cmd.map_id, cmd.solar_system_id).await?;
+    Ok((revived, Some(list)))
+}
+
+/// What takes a paste back: the list as it was. The signatures the paste revived are set
+/// aside again first, so they are on offer once more rather than gone.
+fn undo_paste(restore: RestoreSignatures, revived: Vec<i64>) -> MapCommand {
+    let map_id = restore.map_id;
+    let restore = MapCommand::RestoreSignatures(restore);
+    if revived.is_empty() {
+        return restore;
+    }
+    MapCommand::Sequence(Sequence {
+        map_id,
+        steps: vec![
+            MapCommand::RemoveRestored(RemoveRestored {
+                map_id,
+                signature_ids: revived,
+                set_aside: true,
+                ..Default::default()
+            }),
+            restore,
+        ],
+    })
+}
+
+/// Mark the system's list as just pasted, returning the events for the nodes any tab draws
+/// for it, and the time it held before. Only a paste moves this: it says when the list
+/// last matched a scan, which a hand edit does not. Undo puts the previous time back with
+/// the previous list.
 async fn stamp_pasted(
     tx: &mut Tx<'_>,
     map_id: i64,
     solar_system_id: i64,
-) -> Result<(i64, Option<chrono::DateTime<chrono::Utc>>)> {
-    let placement = sqlx::query!(
-        "select id, signatures_pasted_at from map_solar_systems
-         where map_id = $1 and solar_system_id = $2
-         for update",
-        map_id,
-        solar_system_id,
-    )
-    .fetch_one(&mut **tx)
-    .await?;
-    sqlx::query!(
-        "update map_solar_systems set signatures_pasted_at = now() where id = $1",
-        placement.id,
-    )
-    .execute(&mut **tx)
-    .await?;
-    Ok((placement.id, placement.signatures_pasted_at))
+) -> Result<(Vec<MapEvent>, Option<chrono::DateTime<chrono::Utc>>)> {
+    let before = super::pasted_at(tx, map_id, solar_system_id).await?;
+    super::set_pasted_at(tx, map_id, solar_system_id, Some(chrono::Utc::now())).await?;
+    let drawn = crate::maps::tabs::drawn_anywhere(tx, map_id, solar_system_id).await?;
+    Ok((drawn, before))
 }
 
 /// Add a pasted line the system does not have yet. A paste only names what the scanner
@@ -261,9 +292,7 @@ async fn insert_pasted(
             group: s.group.unwrap_or_default(),
             signature_type_id: pasted_type,
             name: s.name.as_deref(),
-            size: None,
-            mass_status: None,
-            time_status: None,
+            state: HoleState::default(),
             connection_id: None,
         },
     )
@@ -329,7 +358,6 @@ mod merge_tests {
         );
         assert_eq!(merged.type_id, Some(100));
         assert_eq!(merged.name, Some("K162".into()));
-        assert!(!merged.clear_link);
     }
 
     #[test]
@@ -388,28 +416,5 @@ mod merge_tests {
         let recategorized = merge_paste(SignatureGroup::Data, Some(100), None, &bare, None, None);
         assert_eq!(recategorized.type_id, None);
         assert_eq!(recategorized.group, SignatureGroup::Relic);
-    }
-
-    #[test]
-    fn recategorizing_a_hole_into_a_site_drops_the_link() {
-        let merged = merge_paste(
-            SignatureGroup::Wormhole,
-            Some(100),
-            None,
-            &pasted(Some(SignatureGroup::Gas), None),
-            None,
-            None,
-        );
-        assert!(merged.clear_link);
-        // A paste that names no group at all leaves the link alone.
-        let unnamed = merge_paste(
-            SignatureGroup::Wormhole,
-            Some(100),
-            None,
-            &pasted(None, None),
-            None,
-            Some(100),
-        );
-        assert!(!unnamed.clear_link);
     }
 }

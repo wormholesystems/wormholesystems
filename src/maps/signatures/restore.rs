@@ -54,7 +54,7 @@ pub(in crate::maps) async fn apply_restore_signatures(
     let mut events = Vec::new();
     if let Some(solar_system_id) = cmd.replaces_system {
         let current_ids: Vec<i64> = sqlx::query_scalar!(
-            "select id from signatures where map_id = $1 and solar_system_id = $2",
+            "select id from signatures where map_id = map_root($1) and solar_system_id = $2",
             cmd.map_id,
             solar_system_id,
         )
@@ -62,44 +62,22 @@ pub(in crate::maps) async fn apply_restore_signatures(
         .await?;
         let mut current = capture_signatures(tx, cmd.map_id, &current_ids).await?;
         current.replaces_system = Some(solar_system_id);
-        current.pasted_at = sqlx::query_scalar!(
-            "select signatures_pasted_at from map_solar_systems
-             where map_id = $1 and solar_system_id = $2",
-            cmd.map_id,
-            solar_system_id,
-        )
-        .fetch_optional(&mut **tx)
-        .await?
-        .flatten();
+        current.pasted_at = super::pasted_at(tx, cmd.map_id, solar_system_id).await?;
         inverse = MapCommand::RestoreSignatures(current);
 
         // Only the rows the snapshot does not hold: the rest are overwritten below, and
         // deleting them would take the ghosts they raised along by the foreign key.
         sqlx::query!(
             "delete from signatures
-             where map_id = $1 and solar_system_id = $2 and not (id = any($3))",
+             where map_id = map_root($1) and solar_system_id = $2 and not (id = any($3))",
             cmd.map_id,
             solar_system_id,
             &ids,
         )
         .execute(&mut **tx)
         .await?;
-        let placement = sqlx::query_scalar!(
-            "update map_solar_systems set signatures_pasted_at = $1
-             where map_id = $2 and solar_system_id = $3
-             returning id",
-            cmd.pasted_at,
-            cmd.map_id,
-            solar_system_id,
-        )
-        .fetch_optional(&mut **tx)
-        .await?;
-        events.extend(
-            placement.map(|map_solar_system_id| MapEvent::SystemDetailsChanged {
-                map_id: cmd.map_id,
-                map_solar_system_id,
-            }),
-        );
+        super::set_pasted_at(tx, cmd.map_id, solar_system_id, cmd.pasted_at).await?;
+        events.extend(crate::maps::tabs::drawn_anywhere(tx, cmd.map_id, solar_system_id).await?);
     }
     for s in &cmd.signatures {
         store::signatures::reinsert_overwriting(tx, cmd.map_id, s).await?;

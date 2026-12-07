@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into map_connections (map_id, from_system, to_system, type, created_at)\n         values ($1, $2, $3, $4, coalesce($5, now()))\n         returning id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_connections",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        {
+          "Custom": {
+            "name": "connection_type",
+            "kind": {
+              "Enum": [
+                "wormhole",
+                "stargate"
+              ]
+            }
+          }
+        },
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "41e5e92b65b3b872f2daf689721896fd7e66ac40a1eb53c9c6f6c33a1059a1c8"
+}

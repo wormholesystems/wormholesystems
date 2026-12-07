@@ -9,11 +9,12 @@ use crate::maps::error::{MapError, Result};
 use crate::maps::removal::{Orphans, Removal};
 use crate::maps::store;
 use crate::maps::store::signatures::NewSignature;
+use crate::maps::store::wormholes::HoleState;
 use crate::maps::{Actor, MassStatus, Role, SignatureGroup, TimeStatus, WormholeSize};
 use crate::realtime::MapEvent;
 
 use super::{
-    LinkSignature, Signature, ensure_system_placed, fetch_signature_tx, is_wormhole,
+    LinkSignature, Signature, ensure_system_exists, fetch_signature_tx, is_wormhole,
     validate_signature_id, validate_type_for_group,
 };
 
@@ -68,7 +69,7 @@ pub(in crate::maps) async fn apply_add_signature(
     cmd: AddSignature,
 ) -> Result<Effect> {
     cmd.validate()?;
-    ensure_system_placed(tx, cmd.map_id, cmd.solar_system_id).await?;
+    ensure_system_exists(tx, cmd.solar_system_id).await?;
     if let Some(type_id) = cmd.signature_type_id {
         validate_type_for_group(tx, type_id, cmd.group).await?;
     }
@@ -76,7 +77,7 @@ pub(in crate::maps) async fn apply_add_signature(
     let exists = sqlx::query_scalar!(
         "select exists(
              select 1 from signatures
-             where map_id = $1 and solar_system_id = $2 and signature_id = $3
+             where map_id = map_root($1) and solar_system_id = $2 and signature_id = $3
          )",
         cmd.map_id,
         cmd.solar_system_id,
@@ -98,9 +99,11 @@ pub(in crate::maps) async fn apply_add_signature(
             group: cmd.group,
             signature_type_id: cmd.signature_type_id,
             name: cmd.name.as_deref(),
-            size: cmd.size,
-            mass_status: cmd.mass_status,
-            time_status: cmd.time_status,
+            state: HoleState {
+                size: cmd.size,
+                mass_status: cmd.mass_status,
+                time_status: cmd.time_status,
+            },
             connection_id: None,
         },
     )
@@ -172,14 +175,14 @@ struct UpdatedFields {
     size: Option<WormholeSize>,
     mass_status: Option<MassStatus>,
     time_status: Option<TimeStatus>,
-    connection_id: Option<i64>,
 }
 
 fn merge_update(current: &Signature, cmd: &UpdateSignature) -> Result<UpdatedFields> {
     let group = cmd.group.unwrap_or(current.group);
     let group_changed = group != current.group;
 
-    // A group change invalidates the old catalog type and the link; the same call may
+    // A group change invalidates the old catalog type (and the link, which goes with the
+    // hole the signature lets go of); the same call may
     // re-supply a type, but never a stale one.
     let type_id = if group_changed {
         cmd.signature_type_id.flatten()
@@ -196,12 +199,6 @@ fn merge_update(current: &Signature, cmd: &UpdateSignature) -> Result<UpdatedFie
             cmd.time_status.unwrap_or(current.time_status),
         )
     };
-    let connection_id = if group_changed {
-        None
-    } else {
-        current.connection_id
-    };
-
     if !is_wormhole(group) && (size.is_some() || mass_status.is_some() || time_status.is_some()) {
         return Err(MapError::Validation(
             "only a wormhole signature can carry size / mass / time".into(),
@@ -214,8 +211,43 @@ fn merge_update(current: &Signature, cmd: &UpdateSignature) -> Result<UpdatedFie
         size,
         mass_status,
         time_status,
-        connection_id,
     })
+}
+
+/// Write an edit. A signature that leaves the wormhole group lets go of its hole, and so
+/// of its link, and one that joins it gets one, by trigger: the state is written to
+/// whichever it then has.
+async fn write_update(
+    tx: &mut Tx<'_>,
+    cmd: &UpdateSignature,
+    signature_id: &str,
+    merged: &UpdatedFields,
+) -> Result<()> {
+    sqlx::query!(
+        r#"update signatures
+           set signature_id = $1, "group" = $2, signature_type_id = $3, name = $4,
+               updated_at = now()
+           where id = $5 and map_id = map_root($6)"#,
+        signature_id,
+        merged.group,
+        merged.type_id,
+        merged.name.as_deref(),
+        cmd.signature_pk,
+        cmd.map_id,
+    )
+    .execute(&mut **tx)
+    .await?;
+    store::wormholes::set_for_signature(
+        tx,
+        cmd.signature_pk,
+        store::wormholes::HoleState {
+            size: merged.size,
+            mass_status: merged.mass_status,
+            time_status: merged.time_status,
+        },
+        None,
+    )
+    .await
 }
 
 pub(in crate::maps) async fn apply_update_signature(
@@ -232,7 +264,8 @@ pub(in crate::maps) async fn apply_update_signature(
                 let taken = sqlx::query_scalar!(
                     "select exists(
                          select 1 from signatures
-                         where map_id = $1 and solar_system_id = $2 and signature_id = $3
+                         where map_id = map_root($1) and solar_system_id = $2
+                           and signature_id = $3
                      )",
                     cmd.map_id,
                     current.solar_system_id,
@@ -255,26 +288,9 @@ pub(in crate::maps) async fn apply_update_signature(
         validate_type_for_group(tx, type_id, merged.group).await?;
     }
 
-    sqlx::query!(
-        r#"update signatures
-           set signature_id = $1, "group" = $2, signature_type_id = $3, name = $4, size = $5,
-               mass_status = $6, time_status = $7, connection_id = $8, updated_at = now()
-           where id = $9 and map_id = $10"#,
-        signature_id,
-        merged.group,
-        merged.type_id,
-        merged.name.as_deref(),
-        merged.size,
-        merged.mass_status,
-        merged.time_status,
-        merged.connection_id,
-        cmd.signature_pk,
-        cmd.map_id,
-    )
-    .execute(&mut **tx)
-    .await?;
-    // Re-read: a linked signature's size follows its identified type, which the sync
-    // trigger may have just enforced over the edit.
+    write_update(tx, &cmd, &signature_id, &merged).await?;
+    // Re-read: a mapped hole's size follows its identified type, which the database may
+    // have just enforced over the edit.
     let sig = fetch_signature_tx(tx, cmd.map_id, cmd.signature_pk).await?;
     let restore = MapCommand::UpdateSignature(UpdateSignature {
         map_id: cmd.map_id,
@@ -449,12 +465,12 @@ pub async fn list_signatures(pool: &PgPool, actor: Actor, map_id: i64) -> Result
 pub async fn read_signatures(pool: &PgPool, map_id: i64) -> Result<Vec<Signature>> {
     let sigs = sqlx::query_as!(
         Signature,
-        r#"select id, map_id, solar_system_id, signature_id, "group",
-                  signature_type_id, name, size,
-                  mass_status,
-                  time_status,
-                  time_status_updated_at, connection_id, created_at, updated_at
-           from signatures where map_id = $1 order by solar_system_id, signature_id"#,
+        r#"select id as "id!", map_id as "map_id!", solar_system_id as "solar_system_id!",
+                  signature_id as "signature_id!", "group" as "group!",
+                  signature_type_id, name, size, mass_status, time_status,
+                  time_status_updated_at, connection_id,
+                  created_at as "created_at!", updated_at as "updated_at!"
+           from tab_signatures where map_id = $1 order by solar_system_id, signature_id"#,
         map_id,
     )
     .fetch_all(pool)
@@ -503,11 +519,10 @@ mod merge_tests {
         assert_eq!(merged.size, sig.size);
         assert_eq!(merged.mass_status, sig.mass_status);
         assert_eq!(merged.time_status, sig.time_status);
-        assert_eq!(merged.connection_id, sig.connection_id);
     }
 
     #[test]
-    fn leaving_the_wormhole_group_clears_type_link_and_state() {
+    fn leaving_the_wormhole_group_clears_type_and_state() {
         let cmd = UpdateSignature {
             group: Some(SignatureGroup::Data),
             ..edit()
@@ -515,7 +530,6 @@ mod merge_tests {
         let merged = merge_update(&wormhole_sig(), &cmd).unwrap();
         assert_eq!(merged.group, SignatureGroup::Data);
         assert_eq!(merged.type_id, None);
-        assert_eq!(merged.connection_id, None);
         assert_eq!(
             (merged.size, merged.mass_status, merged.time_status),
             (None, None, None)
@@ -550,7 +564,7 @@ mod merge_tests {
     }
 
     #[test]
-    fn becoming_a_wormhole_still_drops_the_link_but_keeps_supplied_state() {
+    fn becoming_a_wormhole_keeps_supplied_state() {
         let mut site = wormhole_sig();
         site.group = SignatureGroup::Data;
         site.size = None;
@@ -564,7 +578,6 @@ mod merge_tests {
         };
         let merged = merge_update(&site, &cmd).unwrap();
         assert_eq!(merged.size, Some(WormholeSize::Small));
-        assert_eq!(merged.connection_id, None);
     }
 
     #[test]

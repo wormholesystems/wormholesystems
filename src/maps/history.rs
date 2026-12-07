@@ -340,14 +340,21 @@ async fn begin(pool: &PgPool, actor: Actor, map_id: i64) -> Result<MapTx> {
     MapTx::begin(pool, map_id, EventActor::Character(actor), Role::Member).await
 }
 
+/// What every move through the history ends with: this tab was put back by the steps
+/// themselves, the ghosts of the others are settled here.
+async fn finish_move(mut tx: MapTx, map_id: i64) -> Result<()> {
+    tx.reconcile_other_tabs().await?;
+    tx.emit(MapEvent::HistoryChanged { map_id });
+    tx.commit().await
+}
+
 /// Move the map onto an arbitrary step, which is how an abandoned branch is re-entered.
 /// Member+.
 pub async fn goto(pool: &PgPool, actor: Actor, cmd: GotoMapEvent) -> Result<()> {
     let mut tx = begin(pool, actor, cmd.map_id).await?;
     let head = head_of(&mut tx, cmd.map_id).await?;
     goto_tx(&mut tx, actor, cmd.map_id, cmd.event_id, head).await?;
-    tx.emit(MapEvent::HistoryChanged { map_id: cmd.map_id });
-    tx.commit().await
+    finish_move(tx, cmd.map_id).await
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -365,8 +372,7 @@ pub async fn undo(pool: &PgPool, actor: Actor, cmd: MapIdBody) -> Result<()> {
     };
     let parent = fetch_step(&mut tx, cmd.map_id, head_id).await?.parent_id;
     goto_tx(&mut tx, actor, cmd.map_id, parent, head).await?;
-    tx.emit(MapEvent::HistoryChanged { map_id: cmd.map_id });
-    tx.commit().await
+    finish_move(tx, cmd.map_id).await
 }
 
 /// Step forward onto the head's most recent child. Member+.
@@ -377,8 +383,7 @@ pub async fn redo(pool: &PgPool, actor: Actor, cmd: MapIdBody) -> Result<()> {
         return Err(MapError::Conflict("there is nothing to redo".into()));
     };
     goto_tx(&mut tx, actor, cmd.map_id, Some(child), head).await?;
-    tx.emit(MapEvent::HistoryChanged { map_id: cmd.map_id });
-    tx.commit().await
+    finish_move(tx, cmd.map_id).await
 }
 
 /// The map's history and where it currently sits, newest first. Viewer+.

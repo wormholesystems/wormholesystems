@@ -10,7 +10,7 @@ invariants and measure the implementation against them.
 ## Domains
 
 - **[Mapping](./mapping.md)** — `maps`, `map_solar_systems`,
-  `map_solar_system_details`, `signatures`, `map_connections`. The live graph: systems
+  `map_systems`, `signatures`, `map_connections`. The live graph: systems
   placed on a map and the wormhole / stargate connections between them.
 - **[Authentication](./authentication.md)** — `users`, `characters`, `tokens`,
   `scopes`, `token_scopes`, `oauth_login_flows`, `personal_access_tokens`. EVE SSO
@@ -42,18 +42,16 @@ invariants and measure the implementation against them.
 
 - **Maps are the core artifact.** A user creates a map and builds a live graph on it:
   solar systems are the nodes, wormhole or stargate **connections** are the edges.
-- **Two tiers of per-system persistence.** Some data is *ephemeral* — it exists only
-  while a system is placed on the map (its position, a temporary alias, its scanned
-  signatures) and is gone when the system is removed. Other data is *persisted intel*
-  — status, who occupies the system — which must survive removal and reappear when
-  the system is added back to the same map later.
-- **Wormhole life-cycle state lives on the signature.** Size class, mass status, and
-  lifetime/EOL are observable from a *single scanned signature* before the hole has
-  ever been jumped — so they must be storable with no connection in existence yet.
-- **A connection links the two signatures of one wormhole.** Once both ends are known
-  and the hole is placed on the map, the two signatures (one per system) describe the
-  same physical wormhole and are kept consistent (see [Keeping a connection's two
-  signatures consistent](./mapping.md#keeping-a-connections-two-signatures-consistent)).
+- **What is known outlives what is drawn.** A node on the canvas (its position, a
+  temporary alias) exists only while the system is placed. What the map knows about the
+  system (status, who occupies it, its scanned signatures) is kept for the system itself,
+  placed or not. Removing a system sets its signatures aside so they can be restored when
+  someone comes back to it.
+- **One row per wormhole.** Size class, mass status and lifetime are observable from a
+  single scanned signature before the hole has ever been jumped, and can be marked on a
+  connection before it is scanned. Both point at one `wormholes` row, which holds the
+  state once (see [Keeping a connection and its signatures
+  consistent](./mapping.md#keeping-a-connection-and-its-signatures-consistent)).
 - **Users own many characters.** Identity is per character; a user is a bag of
   characters. The *active* character is **per-session** (different devices can differ),
   seeded from the user's *preferred* character — it is not stored on the user.
@@ -78,7 +76,7 @@ blockquote next to the relevant table.
 
 **[Mapping](./mapping.md)**
 
-1. **Statuses** — final `map_solar_system_details.status` enum; free-text vs.
+1. **Statuses** — final `map_systems.status` enum; free-text vs.
    reference for `occupying_group`.
 2. **Connection vocabulary** — confirm `mass_status` / `time_status` / `size` wording
    and thresholds (esp. "super EOL < 1h" → `critical`).

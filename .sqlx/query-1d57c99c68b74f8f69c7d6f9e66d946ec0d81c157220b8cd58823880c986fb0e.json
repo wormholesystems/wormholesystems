@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select s.connection_id as \"connection_id!\", st.signature as \"code!\"\n           from tab_signatures s\n           join signature_types st on st.id = s.signature_type_id\n           where s.map_id = $1 and s.connection_id is not null and st.signature is not null\n           order by s.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "connection_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "connection_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "code!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "signature_types",
+            "name": "signature"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "1d57c99c68b74f8f69c7d6f9e66d946ec0d81c157220b8cd58823880c986fb0e"
+}

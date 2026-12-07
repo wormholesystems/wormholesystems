@@ -7,6 +7,8 @@
 //! - a system takes its connections, its signatures, and the ghosts hanging off it;
 //! - a connection takes every signature linked to it, on both sides: the hole is gone,
 //!   and a scan left behind unlinked would only raise a ghost for it again;
+//! - but signatures are the map's and a removal is one tab's: a system another tab still
+//!   draws keeps its signatures, and so does a hole another tab still draws;
 //! - a signature takes the ghost it raised, and its connection once no signature on its
 //!   side still names it;
 //! - a ghost left without a connection goes, and so does a real system when the caller
@@ -84,10 +86,11 @@ impl Removal {
     /// Work out the cascade, snapshot it, and delete it.
     pub(super) async fn apply(mut self, tx: &mut Tx<'_>) -> Result<Removed> {
         let map_id = self.map_id;
+        let named_systems = !self.systems.is_empty();
         // The systems the named scans are in: a sweep never takes those.
         let kept: Vec<i64> = sqlx::query_scalar!(
             r#"select distinct solar_system_id as "id!" from signatures
-               where map_id = $1 and id = any($2)"#,
+               where map_id = map_root($1) and id = any($2)"#,
             map_id,
             &ids(&self.signatures),
         )
@@ -122,11 +125,21 @@ impl Removal {
             connections,
         };
 
-        // Any order would do, the foreign keys only ever cascade into rows in this set; this
-        // one deletes the most by hand and leaves the least to them.
-        signatures::delete(tx, map_id, &signature_ids).await?;
-        connections::delete(tx, map_id, &connection_ids).await?;
-        placements::delete(tx, map_id, &systems).await?;
+        // The order says what is kept. Asked to take systems off the map, the nodes go
+        // first: a node that goes sets aside its edges and the signatures that go with it
+        // (see `maps::removed`), so rolling back into the chain can bring them back, and
+        // what is left for the deletes after it is only what that passed over. Asked for a
+        // signature or a connection, those go first and for good: a scan deleted by hand
+        // and a hole that was rolled are not coming back.
+        if named_systems {
+            placements::delete(tx, map_id, &systems).await?;
+            connections::delete(tx, map_id, &connection_ids).await?;
+            signatures::delete(tx, map_id, &signature_ids).await?;
+        } else {
+            signatures::delete(tx, map_id, &signature_ids).await?;
+            connections::delete(tx, map_id, &connection_ids).await?;
+            placements::delete(tx, map_id, &systems).await?;
+        }
 
         let present: BTreeSet<i64> = snapshot.systems.iter().map(|s| s.id).collect();
         Ok(Removed {
@@ -162,10 +175,10 @@ impl Removal {
             r#"select id as "id!" from map_connections
                where map_id = $1 and (from_system = any($2) or to_system = any($2))
                union
-               select s.connection_id as "id!" from signatures s
+               select s.connection_id as "id!" from tab_signatures s
                where s.map_id = $1 and s.id = any($3) and s.connection_id is not null
                  and not exists (
-                     select 1 from signatures o
+                     select 1 from tab_signatures o
                      where o.map_id = $1
                        and o.connection_id = s.connection_id
                        and o.solar_system_id = s.solar_system_id
@@ -180,12 +193,23 @@ impl Removal {
 
         // The scans in a system that goes, and both ends' scans of a hole that goes.
         let more_signatures = sqlx::query_scalar!(
-            r#"select s.id as "id!" from signatures s
+            r#"select s.id as "id!" from tab_signatures s
                join map_solar_systems p
                  on p.map_id = s.map_id and p.solar_system_id = s.solar_system_id
                where s.map_id = $1 and p.id = any($2)
+                 and not exists (
+                     select 1 from map_solar_systems o
+                     join maps t on t.id = o.map_id
+                     where coalesce(t.parent_id, t.id) = map_root($1) and o.map_id <> $1
+                       and o.solar_system_id = s.solar_system_id
+                 )
                union
-               select id from signatures where map_id = $1 and connection_id = any($3)"#,
+               select s.id from tab_signatures s
+               where s.map_id = $1 and s.connection_id = any($3)
+                 and not exists (
+                     select 1 from map_connections o
+                     where o.wormhole_id = s.wormhole_id and o.map_id <> $1
+                 )"#,
             map_id,
             &systems,
             &connections,

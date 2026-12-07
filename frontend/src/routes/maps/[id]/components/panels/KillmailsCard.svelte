@@ -55,9 +55,7 @@
 	// Only a card that follows the selection cares what is selected. Any other filter
 	// leaves it out of the key, so clicking around the map doesn't refetch the list.
 	const followsSelection = $derived(filter === 'selected_system');
-	const selected = $derived(
-		followsSelection && map.activeSystem ? solarSystemId(map.activeSystem) : null,
-	);
+	const selected = $derived(followsSelection ? map.shownSolarSystemId : null);
 	const awaitingSelection = $derived(followsSelection && selected === null);
 
 	// Adding a system is as much a change as a fresh kill arriving, so the systems are part

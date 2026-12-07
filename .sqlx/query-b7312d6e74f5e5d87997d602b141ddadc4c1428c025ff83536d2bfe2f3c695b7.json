@@ -1,0 +1,99 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select mass_status as \"mass_status: MassStatus\",\n                  time_status as \"time_status: TimeStatus\",\n                  size as \"size: WormholeSize\", created_at as \"created_at!\"\n           from tab_connections where map_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "mass_status: MassStatus",
+        "type_info": {
+          "Custom": {
+            "name": "mass_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "reduced",
+                "critical"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "mass_status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "time_status: TimeStatus",
+        "type_info": {
+          "Custom": {
+            "name": "time_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "eol",
+                "critical",
+                "expired"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "time_status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "size: WormholeSize",
+        "type_info": {
+          "Custom": {
+            "name": "wormhole_size",
+            "kind": {
+              "Enum": [
+                "xl",
+                "large",
+                "medium",
+                "small"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "b7312d6e74f5e5d87997d602b141ddadc4c1428c025ff83536d2bfe2f3c695b7"
+}

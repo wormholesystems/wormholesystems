@@ -10,6 +10,7 @@
 	import MapPanelContent from '$lib/components/map-panel/MapPanelContent.svelte';
 	import MapPanelHeader from '$lib/components/map-panel/MapPanelHeader.svelte';
 	import SystemMenu from '../system-menu/SystemMenu.svelte';
+	import SystemName from '../system-menu/SystemName.svelte';
 	import SystemMenuButton from '../system-menu/SystemMenuButton.svelte';
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import { jumpTone } from '$lib/routing/algorithm';
@@ -162,15 +163,10 @@
 									/>
 									<Hint text={`${where.name} · ${where.region}`}>
 										{#snippet child({ props })}
-											<button
-												class="min-w-0 truncate text-left hover:text-foreground"
-												{...props}
-												disabled={where.id === null}
-												onclick={() => where.id !== null && (map.activeId = where.id)}
-											>
+											<SystemName solarSystemId={where.info.id} {...props}>
 												{#if where.alias}<span class="font-medium">{where.alias}</span> ·
 												{/if}{where.name}
-											</button>
+											</SystemName>
 										{/snippet}
 									</Hint>
 								{:else}

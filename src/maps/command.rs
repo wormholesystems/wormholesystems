@@ -17,12 +17,13 @@ use super::connection::{
 };
 use super::error::{MapError, Result};
 use super::eve_scout::AddEveScoutConnections;
-use super::ghost::{AddGhostSystem, ResolveGhostSystem, RestoreGhostSystem};
+use super::ghost::{AddGhostSystem, ResolveGhostHere, ResolveGhostSystem, RestoreGhostSystem};
 use super::history;
 use super::ignored::{AddIgnoredSystem, ClearIgnoredSystems, RemoveIgnoredSystem};
 use super::jumps::{
     AddConnectionJump, RemoveConnectionJump, RestoreConnectionJump, UpdateConnectionJump,
 };
+use super::removed::RestoreRemoved;
 use super::restore::{RemoveRestored, RestoreSystems};
 use super::signatures::{
     AddSignature, LinkSignature, PasteSignatures, RemoveSignature, RemoveSignatures,
@@ -38,7 +39,7 @@ use super::watchlist::{
 };
 use super::{
     Actor, MapConnection, MapSolarSystem, Role, Signature, connection, eve_scout, ghost, ignored,
-    jumps, restore, signatures, solar_system, tracking, watchlist,
+    jumps, removed, restore, signatures, solar_system, tracking, watchlist,
 };
 
 /// An open transaction, threaded through every `apply_*` so the write and its audit
@@ -136,11 +137,13 @@ map_commands! {
     AddSystem(MapSolarSystem) => solar_system::apply_add_system,
     AddGhostSystem(MapSolarSystem) => ghost::apply_add_ghost_system,
     ResolveGhostSystem(MapSolarSystem) => ghost::apply_resolve_ghost_system,
+    ResolveGhostHere => ghost::apply_resolve_ghost_here,
     RestoreGhostSystem => ghost::apply_restore_ghost_system,
     RemoveSystem => solar_system::apply_remove_system,
     RemoveSystems(u64) => solar_system::apply_remove_systems,
     RestoreSystems => restore::apply_restore_systems,
     RemoveRestored => restore::apply_remove_restored,
+    RestoreRemoved(u64) => removed::apply_restore_removed,
     Sequence => apply_sequence with actor,
     ClearMap(u64) => solar_system::apply_clear_map,
     MoveSystem => solar_system::apply_move_system,
@@ -291,6 +294,28 @@ impl FromOutput for () {
     }
 }
 
+/// What a helper did inside somebody else's command: the steps that take it back, in the
+/// order they run, and the events that announce it. The command folds both into its own
+/// [`Effect`], so one action stays one undo however much it brought along.
+#[derive(Debug, Default)]
+pub(super) struct Steps {
+    pub undo: Vec<MapCommand>,
+    pub events: Vec<crate::realtime::MapEvent>,
+}
+
+impl Steps {
+    /// Take in a command applied on the way: its inverse and its events.
+    pub(super) fn absorb(&mut self, effect: Effect) {
+        self.undo.extend(effect.inverse);
+        self.events.extend(effect.events);
+    }
+
+    pub(super) fn extend(&mut self, other: Steps) {
+        self.undo.extend(other.undo);
+        self.events.extend(other.events);
+    }
+}
+
 /// The audit record a command produces, plus its return value.
 pub(super) struct Effect {
     /// Dotted group kind, e.g. `systems.added`.
@@ -308,6 +333,12 @@ pub(super) struct Effect {
 }
 
 impl Effect {
+    /// Fold in what was done on the way: its undo runs before this effect's own, its
+    /// events go out with this effect's. See [`ghost::with_undo_steps`].
+    pub(super) fn with_steps(self, map_id: i64, steps: Steps) -> Self {
+        ghost::with_undo_steps(map_id, steps.undo, self).emit_all(steps.events)
+    }
+
     pub(super) fn new(kind: &'static str, label: impl Into<String>, output: CommandOutput) -> Self {
         Self {
             kind,
@@ -455,8 +486,8 @@ impl MapTx {
         role: Role,
     ) -> Result<Self> {
         let mut tx = pool.begin().await?;
-        // The map first and then the tab, when this is one: writing intel on a tab
-        // writes it to the sibling tabs too, so the tabs of one map take turns as a whole,
+        // The map first and then the tab, when this is one: intel, signatures and holes
+        // are the map's and show on every tab, so the tabs of one map take turns as a whole,
         // and always take the two locks in this order.
         sqlx::query!(
             "select id from maps
@@ -503,10 +534,71 @@ impl MapTx {
     /// Settle the ghosts the write left behind or now owes, so no write has to remember on
     /// its own. Their events are queued with the rest; the steps that would undo them are
     /// handed back for the caller to fold into its own undo, or to drop when it has none.
+    ///
+    /// Signatures are the map's, so a write on one tab can leave another tab owing a ghost
+    /// or holding one too many. Those are settled as well, without undo steps: every write
+    /// on the map, a move through its history included, settles them again.
     pub(super) async fn reconcile_ghosts(&mut self) -> Result<Vec<MapCommand>> {
-        let (undo, events) = ghost::reconcile(&mut self.tx, self.map_id).await?;
-        self.events.extend(events);
-        Ok(undo)
+        let here = ghost::reconcile(&mut self.tx, self.map_id).await?;
+        self.events.extend(here.events);
+        self.reconcile_other_tabs().await?;
+        Ok(here.undo)
+    }
+
+    /// Settle the ghosts of the other tabs alone. What a move through the history does:
+    /// this tab is put back by the step's own inverse, but the others only by this.
+    pub(super) async fn reconcile_other_tabs(&mut self) -> Result<()> {
+        for tab in super::tabs::other_tabs(&mut self.tx, self.map_id).await? {
+            let there = ghost::reconcile(&mut self.tx, tab).await?;
+            self.events.extend(there.events);
+        }
+        Ok(())
+    }
+
+    /// Say on the other tabs what this write changed for them too: a system's signatures
+    /// are one list on every tab, and a hole's state shows on every edge drawn for it.
+    async fn announce_across_tabs(&mut self) -> Result<()> {
+        use crate::realtime::MapEvent;
+        let tabs = super::tabs::other_tabs(&mut self.tx, self.map_id).await?;
+        let mut more = Vec::new();
+        for event in &self.events {
+            match *event {
+                MapEvent::SignatureChanged {
+                    map_id,
+                    solar_system_id,
+                } if map_id == self.map_id => {
+                    more.extend(tabs.iter().map(|&map_id| MapEvent::SignatureChanged {
+                        map_id,
+                        solar_system_id,
+                    }));
+                }
+                MapEvent::ConnectionChanged {
+                    map_id,
+                    connection_id,
+                } if map_id == self.map_id && !tabs.is_empty() => {
+                    let shared = sqlx::query!(
+                        "select o.map_id, o.id
+                         from map_connections c
+                         join map_connections o
+                           on o.wormhole_id = c.wormhole_id and o.id <> c.id
+                         where c.id = $1",
+                        connection_id,
+                    )
+                    .fetch_all(&mut *self.tx)
+                    .await?;
+                    more.extend(shared.into_iter().map(|o| MapEvent::ConnectionChanged {
+                        map_id: o.map_id,
+                        connection_id: o.id,
+                    }));
+                }
+                MapEvent::MapUpdated { map_id } if map_id == self.map_id => {
+                    more.extend(tabs.iter().map(|&map_id| MapEvent::MapUpdated { map_id }));
+                }
+                _ => {}
+            }
+        }
+        self.events.extend(more);
+        Ok(())
     }
 
     /// Write the history row for an effect and queue its events. Hands back its output.
@@ -525,7 +617,8 @@ impl MapTx {
     }
 
     /// Commit, then announce.
-    pub(super) async fn commit(self) -> Result<()> {
+    pub(super) async fn commit(mut self) -> Result<()> {
+        self.announce_across_tabs().await?;
         self.tx.commit().await?;
         let hub = crate::realtime::hub();
         for event in self.events {

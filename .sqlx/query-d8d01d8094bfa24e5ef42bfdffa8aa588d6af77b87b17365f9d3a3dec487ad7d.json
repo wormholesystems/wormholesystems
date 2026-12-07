@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update wormholes w set time_status = $1\n         from map_connections c\n         where c.id = $2 and c.map_id = $3 and w.id = c.wormhole_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "time_status",
+            "kind": {
+              "Enum": [
+                "stable",
+                "eol",
+                "critical",
+                "expired"
+              ]
+            }
+          }
+        },
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d8d01d8094bfa24e5ef42bfdffa8aa588d6af77b87b17365f9d3a3dec487ad7d"
+}

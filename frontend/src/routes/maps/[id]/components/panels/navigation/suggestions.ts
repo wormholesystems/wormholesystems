@@ -17,8 +17,8 @@ export function pickerSuggestions(map: MapState): PickerSuggestion[] {
 	const offer = (id: number, reason: string, icon: PickerSuggestion['icon']) => {
 		if (!picks.some((p) => p.id === id)) picks.push({ id, reason, icon });
 	};
-	const active = map.activeSystem;
-	if (active?.kind === 'system') offer(active.solar_system_id, 'Selected system', 'selected');
+	const shown = map.shownSolarSystemId;
+	if (shown !== null) offer(shown, 'Selected system', 'selected');
 	for (const [id, names] of pilotLocations(map.characters.mine)) {
 		offer(id, whereLabel(names, map.characters.mine.length), 'location');
 	}

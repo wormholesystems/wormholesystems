@@ -122,14 +122,24 @@ pub(super) async fn apply_restore_systems(tx: &mut Tx<'_>, cmd: RestoreSystems) 
         }
     }
     jumps::reinsert(tx, cmd.map_id, &cmd.jumps).await?;
+    // What the removal set aside of these is on the map again.
+    super::removed::forget_rows(
+        tx,
+        &cmd.systems.iter().map(|s| s.id).collect::<Vec<_>>(),
+        &cmd.connections.iter().map(|c| c.id).collect::<Vec<_>>(),
+        &cmd.signatures.iter().map(|s| s.id).collect::<Vec<_>>(),
+    )
+    .await?;
 
     // Undoing a restore drops exactly what was put back, connections and signatures
     // included: a stale-clean can restore edges whose endpoints were never removed, and a
     // removal takes the scan on the far side of a dying hole from a system that stays, so
     // cascading from the placements alone would leave those behind. A signature that was
     // still there and only got its link back stays when the link goes again.
+    // Redoing the removal of systems keeps what goes with them, as removing them did.
     let inverse = MapCommand::RemoveRestored(RemoveRestored {
         map_id: cmd.map_id,
+        set_aside: !restored_systems.is_empty(),
         system_ids: restored_systems,
         connection_ids: cmd.connections.iter().map(|c| c.id).collect(),
         signature_ids: inserted,
@@ -161,7 +171,7 @@ pub(super) async fn apply_restore_systems(tx: &mut Tx<'_>, cmd: RestoreSystems) 
 
 /// The inverse of a restore: drop exactly these placements and edges. The two commands are
 /// each other's inverse, so undo and redo cycle without drift.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct RemoveRestored {
     pub map_id: i64,
     pub system_ids: Vec<i64>,
@@ -170,6 +180,10 @@ pub struct RemoveRestored {
     /// placements that go.
     #[serde(default)]
     pub signature_ids: Vec<i64>,
+    /// Whether what goes is kept for a restore (see `maps::removed`) rather than deleted:
+    /// the undo of such a restore.
+    #[serde(default)]
+    pub set_aside: bool,
 }
 
 pub(super) async fn apply_remove_restored(tx: &mut Tx<'_>, cmd: RemoveRestored) -> Result<Effect> {
@@ -183,9 +197,19 @@ pub(super) async fn apply_remove_restored(tx: &mut Tx<'_>, cmd: RemoveRestored) 
         signatures: extra.signatures,
         jumps: Vec::new(),
     });
-    signatures::delete(tx, cmd.map_id, &cmd.signature_ids).await?;
-    connections::delete(tx, cmd.map_id, &cmd.connection_ids).await?;
-    placements::delete(tx, cmd.map_id, &cmd.system_ids).await?;
+    if cmd.set_aside {
+        // Taking back a restore of what a removal had set aside sets it aside again, so
+        // the map offers it once more. The nodes take most of it with them; the edges and
+        // signatures at systems that stay are moved by hand.
+        super::removed::set_aside_connections(tx, cmd.map_id, &cmd.connection_ids).await?;
+        placements::delete(tx, cmd.map_id, &cmd.system_ids).await?;
+        connections::delete(tx, cmd.map_id, &cmd.connection_ids).await?;
+        super::removed::set_aside_signatures(tx, cmd.map_id, &cmd.signature_ids).await?;
+    } else {
+        signatures::delete(tx, cmd.map_id, &cmd.signature_ids).await?;
+        connections::delete(tx, cmd.map_id, &cmd.connection_ids).await?;
+        placements::delete(tx, cmd.map_id, &cmd.system_ids).await?;
+    }
 
     let count = cmd.system_ids.len() + cmd.connection_ids.len() + cmd.signature_ids.len();
     Ok(

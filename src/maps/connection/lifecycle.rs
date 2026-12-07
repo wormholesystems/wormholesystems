@@ -50,7 +50,7 @@ pub async fn list_stale_connections(
         r#"select c.id as "connection_id!",
                   fs.name as "from_name!", ts.name as "to_name!",
                   c.time_status_updated_at as "critical_since!"
-           from map_connections c
+           from tab_connections c
            join map_solar_systems fm on fm.id = c.from_system
            join solar_systems fs on fs.id = fm.solar_system_id
            join map_solar_systems tm on tm.id = c.to_system
@@ -82,7 +82,7 @@ pub(in crate::maps) async fn apply_clean_stale(
     cmd: CleanStaleConnections,
 ) -> Result<Effect> {
     let stale = sqlx::query_scalar!(
-        r#"select id as "id!" from map_connections
+        r#"select id as "id!" from tab_connections
            where map_id = $1
              and time_status in ('critical', 'expired')
              and time_status_updated_at < now() - make_interval(mins => $2)"#,
@@ -234,7 +234,9 @@ pub(in crate::maps) async fn apply_age_connection(
         return Err(MapError::Conflict("already marked".into()));
     }
     sqlx::query!(
-        "update map_connections set time_status = $1 where id = $2 and map_id = $3",
+        "update wormholes w set time_status = $1
+         from map_connections c
+         where c.id = $2 and c.map_id = $3 and w.id = c.wormhole_id",
         cmd.time_status,
         cmd.connection_id,
         cmd.map_id,
@@ -262,10 +264,11 @@ pub(in crate::maps) async fn apply_age_connection(
 /// were marked.
 pub async fn age_connections(pool: &PgPool) -> Result<u64> {
     let candidates = sqlx::query!(
-        r#"select c.id, c.map_id, c.time_status as "time_status: TimeStatus",
-                  c.time_status_updated_at, c.created_at,
+        r#"select c.id as "id!", c.map_id as "map_id!",
+                  c.time_status as "time_status: TimeStatus",
+                  c.time_status_updated_at, c.created_at as "created_at!",
                   fs.wormhole_class_id as "from_class?", ts.wormhole_class_id as "to_class?"
-           from map_connections c
+           from tab_connections c
            join map_solar_systems fm on fm.id = c.from_system
            left join solar_systems fs on fs.id = fm.solar_system_id
            join map_solar_systems tm on tm.id = c.to_system

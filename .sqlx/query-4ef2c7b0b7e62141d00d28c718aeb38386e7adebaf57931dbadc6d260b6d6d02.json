@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from removed_connections\n         where created_at < now() - make_interval(days => $1)\n            or removed_at < now() - interval '7 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4ef2c7b0b7e62141d00d28c718aeb38386e7adebaf57931dbadc6d260b6d6d02"
+}

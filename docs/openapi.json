@@ -2728,6 +2728,141 @@
         ]
       }
     },
+    "/api/maps/{id}/removed": {
+      "get": {
+        "tags": [
+          "signatures"
+        ],
+        "summary": "`GET /api/maps/{id}/removed`, what restoring from a system would bring back: the\nsystems, connections and signatures a removal set aside around it. `null` when there\nis nothing to offer.",
+        "operationId": "removed_offer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The map",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "solar_system_id",
+            "in": "path",
+            "description": "The system to restore from.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RemovedOffer"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/maps/{id}/removed/restore": {
+      "post": {
+        "tags": [
+          "signatures"
+        ],
+        "summary": "`POST /api/maps/{id}/removed/restore`, bring back what was removed around a system.\nThe body of the answer is how many rows came back.",
+        "operationId": "restore_removed",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The map",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRemoved"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/maps/{id}/roles": {
       "get": {
         "tags": [
@@ -4474,6 +4609,66 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/maps/{id}/systems/unplaced/{solar_system_id}": {
+      "get": {
+        "tags": [
+          "systems"
+        ],
+        "summary": "`GET /api/maps/{id}/systems/unplaced/{solar_system_id}`, a system the tab does not\ndraw, for the panels: the pilot is in it, and what is scanned there is the map's\nwhether or not anyone has placed it. The node fields are empty and `id` is 0.",
+        "operationId": "unplaced_system",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The map",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "solar_system_id",
+            "in": "path",
+            "description": "The solar system",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapSystemView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         },
         "security": [
@@ -10145,7 +10340,7 @@
       },
       "MassStatus": {
         "type": "string",
-        "description": "A wormhole's remaining mass, worst last. Variant order is the severity order the\n[reconcile-on-link merge](../../docs/database/mapping.md) relies on: `max` is the\nworst (= \"massed\"). Kept in lock-step across a connection and its signatures by the\n`map_*_sync` DB triggers (migration 0009).",
+        "description": "A wormhole's remaining mass, worst last. Variant order is the severity order the\n[reconcile-on-link merge](../../docs/database/mapping.md) relies on: `max` is the\nworst (= \"massed\"). A connection and its signatures share it: it is their hole's.",
         "enum": [
           "stable",
           "reduced",
@@ -10697,6 +10892,41 @@
           }
         }
       },
+      "RemovedOffer": {
+        "type": "object",
+        "description": "What restoring from a system would bring back.",
+        "required": [
+          "solar_system_id",
+          "removed_at",
+          "systems",
+          "connections",
+          "signatures"
+        ],
+        "properties": {
+          "connections": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "removed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the newest of it was removed."
+          },
+          "signatures": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "solar_system_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "systems": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Systems that would be put back on this tab."
+          }
+        }
+      },
       "RenameTab": {
         "type": "object",
         "required": [
@@ -10809,6 +11039,23 @@
                 "$ref": "#/components/schemas/TimeStatus"
               }
             ]
+          }
+        }
+      },
+      "RestoreRemoved": {
+        "type": "object",
+        "required": [
+          "map_id",
+          "solar_system_id"
+        ],
+        "properties": {
+          "map_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "solar_system_id": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -11779,7 +12026,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The connection this signature is one end of, if linked. Only `wormhole` sigs."
+            "description": "The connection this tab draws for the hole this signature is one end of, if any.\nOnly `wormhole` sigs."
           },
           "created_at": {
             "type": "string",
@@ -12783,7 +13030,7 @@
       },
       "SystemStatus": {
         "type": "string",
-        "description": "A placed system's intel status (`map_solar_system_details.status`), set by users.\nMatches the legacy vocabulary: `active` = recent activity seen, `empty` = scanned\nand found empty.",
+        "description": "A placed system's intel status (`map_systems.status`), set by users.\nMatches the legacy vocabulary: `active` = recent activity seen, `empty` = scanned\nand found empty.",
         "enum": [
           "unknown",
           "friendly",

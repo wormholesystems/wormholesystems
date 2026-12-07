@@ -1,0 +1,236 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select\n               d.signatures_pasted_at as \"signatures_pasted_at?\",\n               coalesce(d.status, 'unknown') as \"status!: super::SystemStatus\",\n               d.occupying_group as \"occupying_group?\",\n               ss.name, ss.security_status, ss.wormhole_class_id,\n               r.name as region, ss.region_id, ss.constellation_id, c.name as constellation,\n               ws.effect_name as \"effect_name?\",\n               coalesce(ws.is_shattered, false) as \"is_shattered!\",\n               ws.threat_level as \"threat_level?: super::ThreatLevel\",\n               sov.kind as \"sov_kind?\", sov.entity_id as \"sov_id?\",\n               sov.name as \"sov_name?\", sov.ticker as \"sov_ticker?\"\n           from solar_systems ss\n           join regions r on r.id = ss.region_id\n           join constellations c on c.id = ss.constellation_id\n           left join map_systems d\n               on d.map_id = map_root($1) and d.solar_system_id = ss.id\n           left join wormhole_systems ws on ws.solar_system_id = ss.id\n           left join system_sovereignty_resolved sov on sov.solar_system_id = ss.id\n           where ss.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "signatures_pasted_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "map_systems",
+            "name": "signatures_pasted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status!: super::SystemStatus",
+        "type_info": {
+          "Custom": {
+            "name": "system_status",
+            "kind": {
+              "Enum": [
+                "unknown",
+                "friendly",
+                "hostile",
+                "active",
+                "unscanned",
+                "empty"
+              ]
+            }
+          }
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "occupying_group?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "map_systems",
+            "name": "occupying_group"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "solar_systems",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "security_status",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "solar_systems",
+            "name": "security_status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "wormhole_class_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "solar_systems",
+            "name": "wormhole_class_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "region",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "regions",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "region_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "solar_systems",
+            "name": "region_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "constellation_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "solar_systems",
+            "name": "constellation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "constellation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "constellations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "effect_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "wormhole_systems",
+            "name": "effect_name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "is_shattered!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "threat_level?: super::ThreatLevel",
+        "type_info": {
+          "Custom": {
+            "name": "threat_level",
+            "kind": {
+              "Enum": [
+                "unknown",
+                "high",
+                "critical"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "wormhole_systems",
+            "name": "threat_level"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "sov_kind?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "system_sovereignty_resolved",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "sov_id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "system_sovereignty_resolved",
+            "name": "entity_id"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "sov_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "system_sovereignty_resolved",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "sov_ticker?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "system_sovereignty_resolved",
+            "name": "ticker"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "35b1ba4898822b7e5919239e405c6dec645e71a7702d8488412363da4bf87cfc"
+}

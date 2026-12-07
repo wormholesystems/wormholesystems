@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select wormhole_link(s.id, c.id)\n         from signatures s, map_connections c\n         where s.id = $2 and s.map_id = map_root($1) and s.wormhole_id is not null\n           and c.id = $3 and c.map_id = $1 and c.wormhole_id is not null",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "wormhole_link",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "312fc6054cd553b594aaef6f8f8fbb1d174ee8f4f2f01f6f25a578d4fc81b36a"
+}

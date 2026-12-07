@@ -298,6 +298,11 @@ pub(crate) struct Quick {
 pub(crate) struct Sigs {
     pub here: Option<Here>,
     pub snapshot: Option<Arc<MapSnapshot>>,
+    /// The system you are in, when the map's tab does not draw it: its signatures are the
+    /// map's all the same. Its `id` is 0, the node it does not have.
+    pub unplaced: Option<PlacedSystem>,
+    /// The system last looked up for `unplaced`, found or not, so it is asked about once.
+    pub asked: Option<String>,
     pub catalog: Arc<SignatureCatalog>,
     pub review: Option<Review>,
     pub busy: bool,
@@ -374,10 +379,21 @@ impl Sigs {
             .find(|s| s.id == key)
     }
 
-    /// The system you are in, when it is on the map.
+    /// The system you are in, when the map draws it: what has a name and a place there.
+    pub(crate) fn placed(&self) -> Option<&PlacedSystem> {
+        self.snapshot
+            .as_ref()?
+            .system_named(&self.here.as_ref()?.system)
+    }
+
+    /// The system you are in: the one the map draws, else the one looked up for it.
     pub(crate) fn system(&self) -> Option<&PlacedSystem> {
         let here = self.here.as_ref()?;
-        self.snapshot.as_ref()?.system_named(&here.system)
+        self.placed().or_else(|| {
+            self.unplaced
+                .as_ref()
+                .filter(|s| s.name.eq_ignore_ascii_case(&here.system))
+        })
     }
 
     /// The signatures in the system you are in, by scanner id.
@@ -931,7 +947,7 @@ impl Panel<'_> {
                 .into_any_element(),
             None => glyph("icons/user.svg"),
         };
-        let on_map = sigs.system().is_some();
+        let on_map = sigs.placed().is_some();
         row.child(part(face, here.character.clone()))
             .when_some(sigs.snapshot.as_ref(), |d, snapshot| {
                 let label = snapshot.label();

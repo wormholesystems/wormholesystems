@@ -95,8 +95,8 @@ async fn placed_hits(
            join regions r on r.id = ss.region_id
            left join wormhole_systems ws on ws.solar_system_id = ss.id
            left join system_sovereignty_resolved sov on sov.solar_system_id = ss.id
-           left join map_solar_system_details d
-             on d.map_id = mss.map_id and d.solar_system_id = mss.solar_system_id
+           left join map_systems d
+             on d.map_id = map_root($1) and d.solar_system_id = mss.solar_system_id
            where mss.map_id = $1
              and (ss.name ilike $2 or mss.alias ilike $2 or d.occupying_group ilike $2
                   or ($4 and d.notes ilike $2))

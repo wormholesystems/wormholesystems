@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update wormholes w set time_status_updated_at = $2\n                 from signatures s where s.id = $1 and w.id = s.wormhole_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0a056b54e1457f7b5b1766f16253eb85df17ae4cfc95ff0b1cdfedd8b95ca481"
+}

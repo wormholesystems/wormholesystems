@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select c.id from map_connections c\n           join map_solar_systems f on f.id = c.from_system\n           join map_solar_systems t on t.id = c.to_system\n           where c.map_id = $1\n             and ((f.solar_system_id = $2 and t.solar_system_id = $3)\n                  or (f.solar_system_id = $3 and t.solar_system_id = $2))\n             and not exists (\n                 select 1 from tab_signatures s\n                 where s.map_id = c.map_id and s.connection_id = c.id\n                   and s.solar_system_id = $2 and s.id <> $4)\n           order by exists (\n                 select 1 from tab_signatures s\n                 where s.map_id = c.map_id and s.id = $4 and s.connection_id = c.id) desc,\n               c.id\n           limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_connections",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d90cedcdb68b2b70e12702544e523b2815a0a21943e7738784c8e014812a1217"
+}

@@ -1,0 +1,40 @@
+<script lang="ts">
+	// A line over the signature list saying something about the system, with the one thing
+	// to do about it.
+	import type { Snippet } from 'svelte';
+
+	import { Button } from '$lib/components/ui/button';
+
+	let {
+		testid,
+		action,
+		actionTestid,
+		onclick,
+		children,
+	}: {
+		testid: string;
+		/** The button's label. Left out, the line only says. */
+		action?: string;
+		actionTestid?: string;
+		onclick?: () => void;
+		children: Snippet;
+	} = $props();
+</script>
+
+<div
+	class="flex items-center justify-between gap-2 border-b border-border/30 px-3 py-1.5 text-[11px] text-muted-foreground"
+	data-testid={testid}
+>
+	<span>{@render children()}</span>
+	{#if action}
+		<Button
+			variant="outline"
+			size="sm"
+			class="h-6 px-2 text-[11px]"
+			data-testid={actionTestid}
+			{onclick}
+		>
+			{action}
+		</Button>
+	{/if}
+</div>

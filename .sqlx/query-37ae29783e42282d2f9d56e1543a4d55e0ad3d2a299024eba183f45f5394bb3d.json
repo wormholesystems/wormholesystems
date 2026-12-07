@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select g.id as \"id!\" from map_solar_systems g\n           join tab_signatures s on s.id = g.raised_by_signature_id and s.map_id = g.map_id\n           where g.map_id = $1\n             and g.solar_system_id is null\n             and not g.is_home and not g.is_pinned and not g.is_rally\n             and (not $2\n                  or s.\"group\" <> 'wormhole'\n                  or not exists (\n                      select 1 from map_connections c\n                      where c.id = s.connection_id\n                        and (c.from_system = g.id or c.to_system = g.id)\n                  )\n                  or exists (\n                      select 1 from map_connections o\n                      join map_solar_systems x on x.id = o.from_system\n                      join map_solar_systems y on y.id = o.to_system\n                      where o.wormhole_id = s.wormhole_id and o.map_id <> s.map_id\n                        and x.solar_system_id is not null\n                        and y.solar_system_id is not null\n                  ))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_solar_systems",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "37ae29783e42282d2f9d56e1543a4d55e0ad3d2a299024eba183f45f5394bb3d"
+}

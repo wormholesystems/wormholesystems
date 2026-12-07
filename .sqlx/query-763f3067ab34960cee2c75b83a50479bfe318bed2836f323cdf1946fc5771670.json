@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into map_solar_systems\n             (id, map_id, solar_system_id, position_x, position_y, alias, is_home,\n              is_pinned, created_at)\n         overriding system value\n         select r.id, r.map_id, r.solar_system_id, greatest(r.position_x + $3, 0),\n                greatest(r.position_y + $4, 0), r.alias, r.is_home, r.is_pinned, r.created_at\n         from removed_nodes r\n         where r.map_id = $1 and r.solar_system_id = any($2)\n           and not exists (\n               select 1 from map_solar_systems p\n               where p.map_id = $1 and p.solar_system_id = r.solar_system_id\n           )\n         returning id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_solar_systems",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array",
+        "Float8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "763f3067ab34960cee2c75b83a50479bfe318bed2836f323cdf1946fc5771670"
+}

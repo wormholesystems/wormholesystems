@@ -325,8 +325,8 @@ async fn load(pool: &PgPool, _reader: Reader, map_id: i64) -> Result<NamingMap> 
            -- Left joins: a ghost has no system to join to.
            left join solar_systems ss on ss.id = mss.solar_system_id
            left join regions r on r.id = ss.region_id
-           left join map_solar_system_details d
-               on d.map_id = mss.map_id and d.solar_system_id = mss.solar_system_id
+           left join map_systems d
+               on d.map_id = map_root($1) and d.solar_system_id = mss.solar_system_id
            where mss.map_id = $1
            order by mss.id"#,
         map_id,
@@ -351,8 +351,9 @@ async fn load(pool: &PgPool, _reader: Reader, map_id: i64) -> Result<NamingMap> 
     .collect();
 
     let connections = sqlx::query!(
-        r#"select id, from_system, to_system, size, mass_status, time_status
-           from map_connections where map_id = $1"#,
+        r#"select id as "id!", from_system as "from_system!", to_system as "to_system!",
+                  size, mass_status, time_status
+           from tab_connections where map_id = $1"#,
         map_id,
     )
     .fetch_all(pool)
@@ -631,8 +632,9 @@ pub async fn connection_bookmarks(
     let strategy = strategy(&map.settings);
     let edge = map.edge(connection_id).ok_or(MapError::NotFound)?;
     let signatures = sqlx::query!(
-        r#"select s.solar_system_id, s.signature_id, st.signature as "code?"
-           from signatures s
+        r#"select s.solar_system_id as "solar_system_id!",
+                  s.signature_id as "signature_id!", st.signature as "code?"
+           from tab_signatures s
            left join signature_types st on st.id = s.signature_type_id
            where s.map_id = $1 and s.connection_id = $2
            order by s.id"#,

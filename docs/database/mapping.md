@@ -38,18 +38,24 @@ The top-level artifact. A user creates a map and everything else hangs off it.
   the map sets `allow_layout_override`; `null` follows the map.
 - **A tab is a map.** A map split over several canvases is one row per canvas: the map
   itself, which is its own first tab, and one child row per further tab (`parent_id`).
-  Everything drawn on a tab (placements, connections, signatures, intel, history) hangs
-  off the tab's own id, so every rule on this page holds per tab and nothing that edits
-  one map knows about several. One level only: a trigger refuses a tab of a tab.
+  One level only: a trigger refuses a tab of a tab.
+- **Facts on the map, drawings on the tab.** What is known is stored once, on the root
+  (`map_root(id)`): [`map_systems`](#map_systems), [`signatures`](#signatures),
+  [`wormholes`](#wormholes) and `removed_signatures`. What is drawn is stored per tab:
+  [`map_solar_systems`](#map_solar_systems), [`map_connections`](#map_connections),
+  `removed_nodes`, `removed_connections`, the aliases and the history. A scan pasted on one
+  tab shows on every tab, and one hole can be drawn on several.
+- **How a tab reads the facts.** Through two views, `tab_signatures` and
+  `tab_connections`, which list the root's rows under each tab's id with the hole's state
+  beside them (and, for a signature, the edge this tab draws for its hole as
+  `connection_id`). Reads use the views; writes go to the tables.
 - **What a tab takes from its map.** Grants: the `map_access_live` view lists a map's
   grants under each of its tabs, so every role check works on either id. Sharing,
   per-viewer settings, the watchlist and the ignore list are stored on the parent and
   looked up through `map_root(id)`. The naming, placement and ghost settings are copied
   onto each tab's row by trigger, on creation and whenever the map's change.
-- **What crosses between tabs.** Only intel: a write to a `map_solar_system_details`
-  row (status, occupier, notes) on one tab is written to the row of every other tab of
-  the map (`maps::tabs::share_intel`), and a new tab starts with the map's rows.
-  Signatures and aliases are each tab's own.
+- **Telling the other tabs.** A command runs on one tab. `MapTx::commit` repeats its
+  signature and hole events on the other tabs of the map, and reconciles their ghosts.
 - Deleting a map cascades to its solar systems, connections, signatures, details,
   and access entries (nothing dangles). Removing the map should also clean up its
   uploaded image from object storage (app-level, outside the DB transaction).
@@ -71,7 +77,6 @@ while the system is on the map; removing the system deletes this row.
 | `alias`           | text, null  | temporary, user-set; lost on removal             |
 | `raised_by_signature_id` | fk signatures, null | the scan this ghost is the far side of; cascade |
 | `hangs_off_id`    | fk self, null | the placement the scan was made in; cascade    |
-| `signatures_pasted_at` | timestamptz, null | when a scan was last pasted into the system; only a paste sets it, undo puts the previous time back |
 | `created_at`      | timestamptz |                                                  |
 
 ### Ghost placements
@@ -93,7 +98,7 @@ govern a ghost's life are the database's rather than any one write's: the scan g
 node goes; the system goes, what hung off it goes. What a ghost cannot have is anything
 keyed by *system*:
 [`signatures`](#signatures) and
-[`map_solar_system_details`](#map_solar_system_details) both hang off
+[`map_systems`](#map_systems) both hang off
 `(map_id, solar_system_id)`, so a ghost holds no scan and no intel until it is resolved.
 
 **Invariants & expected behaviour**
@@ -136,11 +141,12 @@ keyed by *system*:
 
 ---
 
-## `map_solar_system_details`
+## `map_systems`
 
-*Persisted intel.* Per-`(map, system)` intel that must **survive** the system being removed from the
-map and be shown again when it is re-added. Lives independently of
-`map_solar_systems`.
+*What the map knows about a solar system.* Per-`(map, system)` intel that must **survive**
+the system being removed from the map and be shown again when it is re-added. Lives
+independently of `map_solar_systems`, and on the map rather than on a tab: `map_id` is
+always the root (`map_root`), which a trigger enforces, so every tab reads the same row.
 
 | Column             | Type        | Notes                                                    |
 |--------------------|-------------|----------------------------------------------------------|
@@ -150,117 +156,159 @@ map and be shown again when it is re-added. Lives independently of
 | `status`           | enum        | `unknown` (default) / `friendly` / `hostile` / `active` / `unscanned` / `empty` |
 | `notes`             | text, null  | member-gated markdown notes (viewers never receive them)  |
 | `occupying_group`  | text, null  | who holds the system (intel)                             |
+| `signatures_pasted_at` | timestamptz, null | when a scan was last pasted into the system    |
 | `updated_at`       | timestamptz |                                                          |
 
 **Invariants & expected behaviour**
 
 - Unique `(map_id, solar_system_id)`.
-- A details row may exist with **no** corresponding `map_solar_systems` row (system
-  not currently placed) — that is the whole point.
-- Round-trip: add system → set status/occupying group → remove → re-add ⇒ the status
-  and occupying group are still there. (Signatures, by contrast, are gone.)
-- Deleting the **map** removes its details; removing a single **system** does not.
+- Created by trigger when a node or a signature first names the system, so both can
+  point at it.
+- A row may exist with **no** `map_solar_systems` row (the system is not drawn on any
+  tab). Its intel and its signatures stay.
+- Round-trip: add system, set status and occupying group, remove, re-add: the status
+  and occupying group are still there.
+- Deleting the **map** removes its rows; removing a **system** does not.
 
 ---
 
 ## `signatures`
 
-A cosmic signature in a system, as scanned from the in-game probe scanner. For a
-**wormhole** signature this is also where the hole's life-cycle state lives, because
-that state is visible from the scan *before* the hole is jumped or connected. The
-catalogue of signature groups and known wormhole types is
-[custom static reference](./static.md).
+A cosmic signature in a system, as scanned from the in-game probe scanner. Stored on the
+map, not on a tab, and tied to the system ([`map_systems`](#map_systems)), not to a node:
+a system does not have to be drawn anywhere to have signatures. The catalogue of signature
+groups and known wormhole types is [custom static reference](./static.md).
 
 | Column            | Type             | Notes                                                       |
 |-------------------|------------------|-------------------------------------------------------------|
 | `id`              | pk               |                                                             |
-| `map_id`          | fk maps          |                                                             |
-| `solar_system_id` | int              | SDE `_key` — the system the sig is in                       |
+| `map_id`          | fk maps          | always the root; a trigger rewrites a tab's id to it        |
+| `solar_system_id` | int              | SDE `_key`, with `map_id` an fk to `map_systems`            |
 | `signature_id`    | text             | in-game id, e.g. `ABC-123`                                  |
 | `group`           | enum             | `wormhole`, `data`, `relic`, `gas`, `combat`, `ore`, `homefront`, `faction_warfare`, `unknown` |
 | `signature_type_id` | fk signature_types, null | the matched catalog type ([static reference](./static.md)) |
 | `name`            | text, null       | raw scanner type name when no catalog type matched          |
-| `size`            | enum, null       | `xl`, `large`, `medium`, `small` (wormholes)                |
-| `mass_status`     | enum, null       | `stable`, `reduced`, `critical` ("massed")                  |
-| `time_status`     | enum, null       | `stable`, `eol`, `critical` (≈ < 1h, "super EOL"), `expired` (closure imminent) |
-| `time_status_updated_at` | timestamptz, null | when `time_status` last changed (trigger-maintained) |
-| `connection_id`   | fk map_connections, null | set when this sig is linked as one end of a hole      |
+| `wormhole_id`     | fk wormholes, null | the hole this is one end of; set for `wormhole`, null otherwise |
 | `created_at`      | timestamptz      |                                                             |
 | `updated_at`      | timestamptz      |                                                             |
 
 **Invariants & expected behaviour**
 
 - Unique `(map_id, solar_system_id, signature_id)`.
-- A `group = wormhole` signature **may carry `size` / `mass_status` / `time_status`
-  with no `connection_id`** — the scanned-but-not-yet-jumped case. This is required.
-- Only a `group = wormhole` signature may have a `connection_id`; the wormhole state
-  columns are `null`/ignored for non-wormhole groups.
-- **Ephemeral:** when a system is removed from the map, its signatures are deleted
-  along with the placement (scan data goes stale; we do not persist it).
+- A `wormhole` signature always has a hole and nothing else ever does. Triggers see to
+  it: a hole is made on insert or when the group becomes `wormhole`, and let go when the
+  group changes away.
+- Unique `(wormhole_id, solar_system_id)`: a hole has one signature per end.
+- Mass, lifetime and size are the hole's. `tab_signatures` shows them beside the
+  signature, with `connection_id`, the edge the tab draws for that hole.
 - `signature_id` is exactly 7 characters (`ABC-123`), enforced on add and paste.
 - **Paste is upsert-only** (legacy semantics): it adds new sigs and refreshes existing
   ones (`group` = pasted else keep; an existing wormhole `signature_type_id` always
   survives; a site row takes the pasted catalog match or is cleared when only an
-  unmatched raw name was pasted; recategorizing a hole to a site drops the link).
-  It never deletes, and never touches `size` / `mass_status` / `time_status` /
-  `created_at`. Rows missing from a scan are removed explicitly via the bulk delete.
-- **Delete cascade** (legacy): deleting a signature also deletes its linked connection
-  unless another signature *in the same system* still references it, and a connection
-  that goes takes the signatures linked to it at both ends (the FK's `set null` is only a
-  backstop; `maps::removal` deletes them first). The bulk delete
-  additionally removes the far end of each deleted connection when it is not pinned /
-  home / rally and has no remaining connections. The system the signatures were in
-  always stays.
-- **Expiry:** a background loop purges unlinked wormhole sigs older than 3 days and
-  other sigs untouched for 7 days (a paste refreshes `updated_at`, keeping live sites
-  alive). Linked sigs never expire.
+  unmatched raw name was pasted; recategorizing a hole to a site drops its hole and so
+  its link). It never deletes and never touches the hole's state. Rows missing from a
+  scan are removed explicitly via the bulk delete. A pasted id that was set aside by a
+  removal comes back as it was (see [removed rows](#what-a-removal-sets-aside)).
+- **Delete cascade** (legacy): deleting a signature also deletes the edge drawn for its
+  hole unless another signature *in the same system* is on that hole, and an edge that
+  goes takes the signatures at both ends unless another tab still draws the hole
+  (`maps::removal`). The bulk delete additionally removes the far end of each deleted
+  connection when it is not pinned / home / rally and has no remaining connections. The
+  system the signatures were in always stays.
+- **Removing a system** takes its signatures unless another tab still draws it. They are
+  set aside, not lost.
+- **Expiry:** a background loop purges wormhole sigs older than 3 days whose hole has no
+  edge on any tab, and other sigs untouched for 7 days (a paste refreshes `updated_at`,
+  keeping live sites alive). A hole that is drawn never expires this way.
+
+---
+
+## `wormholes`
+
+One row per hole: the single place its state is kept. The signatures at its ends and the
+edges drawn for it all point here, so there is nothing to keep in step.
+
+| Column          | Type                 | Notes                                                    |
+|-----------------|----------------------|----------------------------------------------------------|
+| `id`            | pk                   |                                                          |
+| `map_id`        | fk maps              | the root                                                 |
+| `mass_status`   | enum, null           | `stable`, `reduced` ("massed"), `critical`               |
+| `time_status`   | enum, null           | `stable`, `eol` (≈ <4h), `critical` (≈ <1h, "super EOL"), `expired` (closure imminent) |
+| `time_status_updated_at` | timestamptz, null | when `time_status` last changed (trigger-maintained) |
+| `size`          | enum, null           | `xl`, `large`, `medium`, `small` (max-jumpable class)    |
+| `preserve_mass` | bool                 | leave it to die instead of rolling it                    |
+| `created_at`    | timestamptz          |                                                          |
+| `updated_at`    | timestamptz          |                                                          |
+
+A hole exists for as long as something points at it: a signature, an edge, or a row a
+removal set aside. `null` state means unknown.
 
 ### Keeping a connection and its signatures consistent
 
-A jumped wormhole is described by up to **three rows for the same hole**: the
-`map_connections` row plus its (≤2) signatures — one in each endpoint system. Their
-shared state (`mass_status`, `time_status`, `size`) must agree. We call the connection
-and its currently-linked signatures the **group**.
+They read the same row. What is left is deciding *which* row, and that happens in the
+database (`migrations/0051_wormholes.sql`), so no write path can get it wrong:
 
-The state lives on **every** member (not just the signatures) because either can exist
-alone: a connection can be marked massed/EOL before it's scanned, and a wormhole sig
-carries state from the scanner before it's linked. So we can't designate one as the sole
-source of truth. Instead a **PostgreSQL trigger keeps the whole group in lock-step**
-(implemented in `migrations/0007_connection_sync.sql` and `0019_connection_size_lock.sql`;
-the ordered enums mirror it in `src/maps/mod.rs`). A trigger rather than app-side code, so
-the rows can never drift regardless of which path writes them, including the connection's
-own `set_connection_status` and a signature's edit/link/paste.
+- **A hole of its own.** A wormhole signature or a wormhole edge that is inserted without
+  a hole gets a new one (`wormhole_new`).
+- **Link is a merge** (`wormhole_link(signature, connection)`). The signature moves onto
+  the edge's hole. The state becomes the **worst non-null value per field**: `mass`
+  `stable < reduced < critical`; `time` `stable < eol < critical < expired`; `size`
+  `xl < large < medium < small`. Worst-wins is order-independent, and the map never looks
+  healthier than any observation of the hole. The ordered enums are mirrored in
+  `src/maps/mod.rs`. A signature already on that side of the edge's hole is displaced
+  onto a copy. What else was on the signature's old hole comes along, unless the tab
+  already draws an edge for it, in which case the signature moves alone.
+- **Unlink splits** (`wormhole_unlink(signature, tab)`). The signature gets a copy of the
+  hole, so it keeps what it last knew, unless no tab draws the hole any more, in which
+  case it simply keeps it.
+- **Locked by type.** An identified wormhole type dictates `size`. When a signature of a
+  hole that has an edge carries a catalog type with a maximum jump mass
+  (`wormhole_types.max_mass_per_jump`; K162 carries none), the hole's `size` is the size
+  that mass admits: `<= 5,000,000 kg` `small`, `<= 300,000,000` `medium`,
+  `<= 1,000,000,000` `large`, else `xl` (the same thresholds as `sizeForJumpMass`
+  client-side). The lock wins over any edit (`wormholes_before_update`). Should two
+  signatures identify the hole with different masses, the most restrictive wins. Once
+  nothing identifies it any more, the lock lifts and the hole keeps the size it has.
+- **An orphan goes** (`wormhole_release`). When the last thing pointing at a hole is
+  gone, so is the hole.
 
-Three rules:
+The relationship itself (one signature per end, one edge per tab) is held by unique
+indexes.
 
-- **Merge on link** — when a signature is linked to a connection (`connection_id` set),
-  the group reconciles to the **worst (most-severe) non-null value per field**:
-  `mass` `stable < reduced < critical`; `time` `stable < eol < critical < expired`; `size`
-  `xl < large < medium < small` (smallest = most restrictive). A connection marked `eol`
-  (<4h) linked to a sig scanned `critical` (<1h) becomes `critical`. Worst-wins is the
-  safe, order-independent choice: the map never looks healthier than any observation of it.
-- **Propagate on edit** — an explicit edit to any member (the connection or a linked sig)
-  overwrites the whole group **verbatim**, so corrections and *downgrades* (e.g. back to
-  `stable`) flow through. Because every merge/propagate equalises all three fields, a
-  linked group is always fully consistent, so a single-field edit safely rewrites all
-  three (the untouched two already match and the trigger's `IS DISTINCT FROM` guard — which
-  is also what makes the cascade terminate — skips them).
-- **Locked by type**: an identified wormhole type dictates `size`. Whenever any linked
-  signature's catalog type carries a maximum jump mass (`wormhole_types.max_mass_per_jump`;
-  K162 carries none), the group's `size` is the size that mass admits: `<= 5,000,000 kg`
-  `small`, `<= 300,000,000` `medium`, `<= 1,000,000,000` `large`, else `xl` (the same
-  thresholds as `sizeForJumpMass` client-side). The locked size wins over the merge and
-  over any edit, so a manual size on the connection or a signature is overridden on the
-  spot. Every write path passes through the same propagation (linking, editing, retyping a
-  signature by hand or by paste, editing the connection), which is where the lock is
-  applied (`map_locked_size`). Should two linked signatures both identify the hole with
-  different masses, the most restrictive wins. Once no linked signature identifies the
-  hole any more (retyped to K162, unlinked, deleted) the lock lifts and the group keeps the
-  size it has.
+---
 
-Unlinking needs no sync: the remaining members keep their state, and the detached sig
-keeps its last state as a standalone scanned wormhole. The relationship itself — at most
-two signatures per connection, one per endpoint — is an invariant, not synchronized data.
+## What a removal sets aside
+
+Taking a system off the map is often undone hours later, when someone rolls back into the
+chain. So a removal does not destroy what went with the system: a `before delete` trigger
+on `map_solar_systems` moves it into three tables with the same columns as the live ones
+plus `removed_at`; a set-aside edge also keeps `removal_id` (the transaction's id), which tells this removal's edges from an earlier one's.
+
+| Table                 | Stored on | Holds                                                    |
+|-----------------------|-----------|----------------------------------------------------------|
+| `removed_nodes`       | the tab   | the node: position, alias, home and pinned marks         |
+| `removed_connections` | the tab   | its edges to real systems, ends kept as solar system ids |
+| `removed_signatures`  | the map   | the system's signatures, and those at the far ends of its holes |
+
+- Only the removal of a system sets aside. A signature deleted by hand and a connection
+  deleted alone (a rolled hole) are gone for good.
+- A signature stays live while another tab still draws its system, and a hole's
+  signatures stay while another tab still draws the hole.
+- Ghosts are not set aside: they are raised again from the signature that implies them.
+- A system put back comes back **empty**. `maps::removed::removed_offer` says what a
+  restore from it would bring back, and the `RestoreRemoved` command brings it: every
+  system reachable from it through set-aside edges, at its old position shifted onto the
+  entered system's node, the edges between them, and their signatures. What is on the map
+  again is passed over (no second node, no second edge for a hole, no second signature
+  with the same id). Undo takes it away and sets it aside again.
+- A paste brings back the set-aside signatures whose ids it names, with their type, name
+  and hole.
+- Undoing the removal itself restores from the undo snapshot and drops the set-aside
+  rows.
+- The expiry loop deletes what has been set aside for more than 7 days, and with it the
+  holes nothing else points at.
+
+---
 
 ## `map_watchlist`
 
@@ -345,23 +393,19 @@ poller on every system change of a tracked character):
 
 ## `map_connections`
 
-An edge between two placed systems. A wormhole edge is backed by the two signatures
-above; a stargate edge is just a known gate.
+An edge between two nodes on one tab. A wormhole edge is the drawing of a
+[hole](#wormholes); a stargate edge is just a known gate.
 
 | Column          | Type                 | Notes                                                    |
 |-----------------|----------------------|----------------------------------------------------------|
 | `id`            | pk                   |                                                          |
-| `map_id`        | fk maps              |                                                          |
+| `map_id`        | fk maps              | the tab                                                  |
 | `from_system`   | fk map_solar_systems |                                                          |
 | `to_system`     | fk map_solar_systems |                                                          |
 | `type`          | enum                 | `wormhole`, `stargate`                                   |
-| `mass_status`   | enum, null           | `stable`, `reduced` ("massed"), `critical`               |
-| `time_status`   | enum, null           | `stable`, `eol` (≈ <4h), `critical` (≈ <1h, "super EOL"), `expired` (closure imminent) |
-| `size`          | enum, null           | `xl`, `large`, `medium`, `small` (max-jumpable class)    |
-| `preserve_mass` | bool                 | exclude from mass bookkeeping (legacy flag; stored only) |
-| `time_status_updated_at` | timestamptz, null | when `time_status` last changed (trigger-maintained) |
+| `wormhole_id`   | fk wormholes, null   | set for `wormhole`, null for `stargate`                  |
 | `created_at`    | timestamptz          |                                                          |
-| `updated_at`    | timestamptz          | bumped by edits and by the sync trigger                  |
+| `updated_at`    | timestamptz          |                                                          |
 
 **Invariants & expected behaviour**
 
@@ -369,13 +413,11 @@ above; a stargate edge is just a known gate.
 - The same pair may be connected **more than once** — parallel edges are allowed (two
   separate holes between the same systems), so there is no uniqueness constraint on
   `(map_id, from_system, to_system)`.
-- The wormhole life-cycle state (`mass_status` / `time_status` / `size`) lives **both
-  here and on the linked signatures**, kept in sync by a trigger (next section). It lives
-  on the connection too because a connection can be marked massed/EOL **before** any
-  signature is linked (a hole drawn before it's scanned); `null` means unknown. Ignored
-  for `stargate` edges.
-- A `wormhole` connection is backed by up to two signatures (one in `from_system`,
-  one in `to_system`); a `stargate` connection has no signatures.
-- Removing either endpoint system deletes the connection; deleting the connection
-  clears `connection_id` on its signatures (they survive as plain wormhole sigs while
-  their system is still placed).
+- Mass, lifetime, size and `preserve_mass` are the hole's; `tab_connections` shows them
+  beside the edge. A hole drawn before it is scanned has a hole row all the same, so it
+  can be marked massed or EOL. Unique `(wormhole_id, map_id)`: a tab draws a hole once,
+  and several tabs may each draw it.
+- A `wormhole` connection has up to two signatures (those of its hole, one per end); a
+  `stargate` connection has none.
+- Removing either endpoint system deletes the connection. Its signatures keep the hole.
+

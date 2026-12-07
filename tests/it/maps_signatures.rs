@@ -98,14 +98,40 @@ async fn add_validates_and_persists() {
         Err(MapError::Conflict(_)),
     ));
 
-    // A signature for a system not placed on the map → Validation.
+    // A system does not have to be on the map to have signatures: they are kept for it.
+    let unplaced = add_signature(
+        &pool,
+        w.owner,
+        AddSignature {
+            map_id: w.map_id,
+            solar_system_id: SYS_B,
+            signature_id: "ZZZ-999".into(),
+            group: SignatureGroup::Wormhole,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(unplaced.solar_system_id, SYS_B);
+    assert_eq!(unplaced.connection_id, None);
+    // And the panels can be shown it: the system as the map knows it, with no node.
+    let shown = wormholesystems::maps::map::unplaced_system(&pool, w.owner, w.map_id, SYS_B)
+        .await
+        .unwrap();
+    assert_eq!((shown.id(), shown.solar_system_id()), (0, Some(SYS_B)));
+    assert!(matches!(
+        wormholesystems::maps::map::unplaced_system(&pool, w.owner, w.map_id, 1).await,
+        Err(MapError::NotFound),
+    ));
+
+    // A system there is no such thing as → Validation.
     assert!(matches!(
         add_signature(
             &pool,
             w.owner,
             AddSignature {
                 map_id: w.map_id,
-                solar_system_id: SYS_B,
+                solar_system_id: 1,
                 signature_id: "ZZZ-999".into(),
                 group: SignatureGroup::Wormhole,
                 ..Default::default()

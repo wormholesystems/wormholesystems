@@ -63,7 +63,7 @@
 							</Tooltip.Root>
 						{/if}
 					</span>
-					<SystemRow system={r} />
+					<SystemRow system={r} link />
 					{#if onignore}
 						{#if i > 0 && i < steps.length - 1}
 							<Hint text={'Route around this system'}>

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select case when f.solar_system_id = s.solar_system_id\n                     then t.solar_system_id else f.solar_system_id end\n         from tab_signatures s\n         join map_connections c on c.id = s.connection_id\n         join map_solar_systems f on f.id = c.from_system\n         join map_solar_systems t on t.id = c.to_system\n         where s.map_id = $1 and s.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "solar_system_id",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4fcf8d280624670010f29c4d802b10c7556d6eab60760bee7e7fa33be5626fec"
+}

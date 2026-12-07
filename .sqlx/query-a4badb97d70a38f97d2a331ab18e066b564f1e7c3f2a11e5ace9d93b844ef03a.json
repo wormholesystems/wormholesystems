@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from removed_nodes where map_id = $1 and solar_system_id = any($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a4badb97d70a38f97d2a331ab18e066b564f1e7c3f2a11e5ace9d93b844ef03a"
+}

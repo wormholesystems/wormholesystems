@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with nodes as (\n               select r.removed_at from removed_nodes r\n               where r.map_id = $1 and r.solar_system_id = any($2)\n                 and not exists (\n                     select 1 from map_solar_systems p\n                     where p.map_id = $1 and p.solar_system_id = r.solar_system_id\n                 )\n           ), edges as (\n               select r.removed_at from removed_connections r\n               where r.map_id = $1\n                 and r.from_solar_system_id = any($2) and r.to_solar_system_id = any($2)\n           ), scans as (\n               select r.removed_at from removed_signatures r\n               where r.map_id = map_root($1) and r.solar_system_id = any($2)\n                 and not exists (\n                     select 1 from signatures s\n                     where s.map_id = r.map_id and s.solar_system_id = r.solar_system_id\n                       and s.signature_id = r.signature_id\n                 )\n           )\n           select (select count(*) from nodes) as \"systems!\",\n                  (select count(*) from edges) as \"connections!\",\n                  (select count(*) from scans) as \"signatures!\",\n                  (select max(removed_at) from (\n                       select removed_at from nodes\n                       union all select removed_at from scans\n                   ) newest) as removed_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "systems!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "connections!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "signatures!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "removed_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "ec3487680e94a28752d1fccf39c26be0b604d519504227275edf8ba7addf6bd5"
+}

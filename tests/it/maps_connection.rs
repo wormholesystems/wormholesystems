@@ -3,7 +3,7 @@
 use crate::common;
 
 use common::catalog::seed_wormhole_system;
-use common::map::{connect, connect_kind, place};
+use common::map::{connect, connect_kind, place, raw_signature};
 use common::{SYS_A, SYS_B, member_with_role, world};
 use sqlx::PgPool;
 use wormholesystems::maps::connection::{
@@ -162,16 +162,7 @@ async fn remove_connection_takes_its_signature() {
     .await
     .unwrap();
 
-    sqlx::query(
-        r#"insert into signatures (map_id, solar_system_id, signature_id, "group", connection_id)
-           values ($1, $2, 'ABC-123', 'wormhole', $3)"#,
-    )
-    .bind(w.map_id)
-    .bind(SYS_A)
-    .bind(conn.id)
-    .execute(&pool)
-    .await
-    .unwrap();
+    raw_signature(&pool, w.map_id, SYS_A, "ABC-123", None, Some(conn.id)).await;
 
     remove_connection(
         &pool,
@@ -338,8 +329,8 @@ async fn age_by(pool: &PgPool, connection_id: i64, hours: i32) {
 
 async fn marked_ago(pool: &PgPool, connection_id: i64, hours: i32) {
     sqlx::query(
-        "update map_connections set time_status_updated_at = now() - make_interval(hours => $2)
-         where id = $1",
+        "update wormholes set time_status_updated_at = now() - make_interval(hours => $2)
+         where id = (select wormhole_id from map_connections where id = $1)",
     )
     .bind(connection_id)
     .bind(hours)
@@ -350,20 +341,11 @@ async fn marked_ago(pool: &PgPool, connection_id: i64, hours: i32) {
 
 /// A wormhole signature in Jita, already linked to the connection.
 async fn link_signature_row(pool: &PgPool, map_id: i64, connection_id: i64) -> i64 {
-    sqlx::query_scalar(
-        r#"insert into signatures (map_id, solar_system_id, signature_id, "group", connection_id)
-           values ($1, $2, 'ABC-123', 'wormhole', $3) returning id"#,
-    )
-    .bind(map_id)
-    .bind(SYS_A)
-    .bind(connection_id)
-    .fetch_one(pool)
-    .await
-    .expect("insert signatures")
+    raw_signature(pool, map_id, SYS_A, "ABC-123", None, Some(connection_id)).await
 }
 
 async fn status_of(pool: &PgPool, connection_id: i64) -> Option<TimeStatus> {
-    sqlx::query_scalar("select time_status from map_connections where id = $1")
+    sqlx::query_scalar("select time_status from tab_connections where id = $1")
         .bind(connection_id)
         .fetch_one(pool)
         .await
@@ -412,7 +394,7 @@ async fn ageing_marks_a_hole_eol_then_critical() {
     assert!(!newest.is_step, "a background mark is not an undo step");
 
     let linked: Option<TimeStatus> =
-        sqlx::query_scalar("select time_status from signatures where id = $1")
+        sqlx::query_scalar("select time_status from tab_signatures where id = $1")
             .bind(sig)
             .fetch_one(&pool)
             .await
@@ -566,21 +548,15 @@ async fn an_expired_signature_wins_over_a_critical_connection() {
     .await
     .unwrap();
 
-    let sig: i64 = sqlx::query_scalar(
-        r#"insert into signatures (map_id, solar_system_id, signature_id, "group", time_status)
-           values ($1, $2, 'ABC-123', 'wormhole', 'expired') returning id"#,
+    raw_signature(
+        &pool,
+        w.map_id,
+        SYS_A,
+        "ABC-123",
+        Some("expired"),
+        Some(conn),
     )
-    .bind(w.map_id)
-    .bind(SYS_A)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    sqlx::query("update signatures set connection_id = $2 where id = $1")
-        .bind(sig)
-        .bind(conn)
-        .execute(&pool)
-        .await
-        .unwrap();
+    .await;
 
     assert_eq!(status_of(&pool, conn).await, Some(TimeStatus::Expired));
 }
@@ -672,9 +648,9 @@ async fn clocks_of(
 ) {
     let sql = match table {
         "map_connections" => {
-            "select created_at, time_status_updated_at from map_connections where id = $1"
+            "select created_at, time_status_updated_at from tab_connections where id = $1"
         }
-        _ => "select created_at, time_status_updated_at from signatures where id = $1",
+        _ => "select created_at, time_status_updated_at from tab_signatures where id = $1",
     };
     sqlx::query_as(sql)
         .bind(id)
@@ -695,24 +671,24 @@ async fn an_undone_removal_keeps_its_clocks() {
     let a = place(&pool, w.owner, w.map_id, SYS_A).await;
     let b = place(&pool, w.owner, w.map_id, SYS_B).await;
     let conn = connect(&pool, w.owner, w.map_id, a, b).await.id;
-    sqlx::query("update map_connections set time_status = 'eol' where id = $1")
+    sqlx::query("update wormholes set time_status = 'eol' where id = (select wormhole_id from map_connections where id = $1)")
         .bind(conn)
         .execute(&pool)
         .await
         .unwrap();
     age_by(&pool, conn, 30).await;
     marked_ago(&pool, conn, 5).await;
-    let sig: i64 = sqlx::query_scalar(
-        r#"insert into signatures
-               (map_id, solar_system_id, signature_id, "group", time_status, created_at,
-                time_status_updated_at)
-           values ($1, $2, 'XYZ-987', 'wormhole', 'eol', now() - interval '2 days',
-                   now() - interval '3 hours')
-           returning id"#,
+    let sig = raw_signature(&pool, w.map_id, SYS_B, "XYZ-987", Some("eol"), None).await;
+    sqlx::query(
+        "with aged as (
+             update signatures set created_at = now() - interval '2 days' where id = $1
+             returning wormhole_id
+         )
+         update wormholes w set time_status_updated_at = now() - interval '3 hours'
+         from aged where w.id = aged.wormhole_id",
     )
-    .bind(w.map_id)
-    .bind(SYS_B)
-    .fetch_one(&pool)
+    .bind(sig)
+    .execute(&pool)
     .await
     .unwrap();
     let connection_clocks = clocks_of(&pool, "map_connections", conn).await;
@@ -759,10 +735,10 @@ async fn swept_rows(pool: &PgPool, map_id: i64) -> Vec<serde_json::Value> {
     for sql in [
         "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' order by t.id), '[]')
          from map_solar_systems t where map_id = $1",
-        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' order by t.id), '[]')
-         from map_connections t where map_id = $1",
-        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' order by t.id), '[]')
-         from signatures t where map_id = $1",
+        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'wormhole_id' order by t.id), '[]')
+         from tab_connections t where map_id = $1",
+        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'wormhole_id' order by t.id), '[]')
+         from tab_signatures t where map_id = $1",
         "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' order by t.id), '[]')
          from map_connection_jumps t where map_id = $1",
     ] {
@@ -797,22 +773,20 @@ async fn sweeping_several_connections_undoes_as_one() {
         dying.push(connect(&pool, w.owner, w.map_id, from, to).await.id);
     }
     for (n, conn) in dying.iter().enumerate() {
-        sqlx::query("update map_connections set time_status = 'critical' where id = $1")
+        sqlx::query("update wormholes set time_status = 'critical' where id = (select wormhole_id from map_connections where id = $1)")
             .bind(conn)
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query(
-            r#"insert into signatures (map_id, solar_system_id, signature_id, "group", connection_id)
-               values ($1, $2, $3, 'wormhole', $4)"#,
+        raw_signature(
+            &pool,
+            w.map_id,
+            SYS_A,
+            &format!("ABC-{n:03}"),
+            None,
+            Some(*conn),
         )
-        .bind(w.map_id)
-        .bind(SYS_A)
-        .bind(format!("ABC-{n:03}"))
-        .bind(conn)
-        .execute(&pool)
-        .await
-        .unwrap();
+        .await;
         for mass in [1_000_000_i64, 2_000_000] {
             sqlx::query(
                 "insert into map_connection_jumps
@@ -849,4 +823,34 @@ async fn sweeping_several_connections_undoes_as_one() {
     assert_eq!(swept_rows(&pool, w.map_id).await, after);
     undo(&pool, w.owner, body).await.unwrap();
     assert_eq!(swept_rows(&pool, w.map_id).await, before);
+}
+
+#[tokio::test]
+async fn an_edge_that_becomes_a_stargate_lets_go_of_its_hole() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    let a = place(&pool, w.owner, w.map_id, SYS_A).await;
+    let b = place(&pool, w.owner, w.map_id, SYS_B).await;
+    let connection_id = connect(&pool, w.owner, w.map_id, a, b).await.id;
+    let holes = || async {
+        sqlx::query_scalar::<_, i64>("select count(*) from wormholes")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(holes().await, 1);
+
+    set_connection_status(
+        &pool,
+        w.owner,
+        SetConnectionStatus {
+            map_id: w.map_id,
+            connection_id,
+            kind: Some(ConnectionType::Stargate),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(holes().await, 0);
 }

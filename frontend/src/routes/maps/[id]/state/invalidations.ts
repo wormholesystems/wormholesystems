@@ -37,9 +37,17 @@ export function keysFor(mapId: number, event: MapEvent | null): QueryKey[] {
 				key.history(mapId),
 				key.stale(mapId),
 				key.details(mapId),
+				key.unplaced(mapId),
+				key.removed(mapId),
 			];
 		case 'signature_changed':
-			return [key.signatures(mapId), key.mapView(mapId), key.history(mapId)];
+			return [
+				key.signatures(mapId),
+				key.mapView(mapId),
+				key.history(mapId),
+				key.unplaced(mapId),
+				key.removed(mapId),
+			];
 		case 'connection_changed':
 			return [key.mapView(mapId), key.stale(mapId), key.history(mapId)];
 		case 'map_updated':
@@ -52,8 +60,10 @@ export function keysFor(mapId: number, event: MapEvent | null): QueryKey[] {
 				key.mapView(mapId),
 				key.history(mapId),
 				key.systemDetails(mapId, event.map_solar_system_id),
+				key.unplaced(mapId),
 			];
+		// A system that goes sets things aside, and one that comes back has them on offer.
 		default:
-			return [key.mapView(mapId), key.history(mapId)];
+			return [key.mapView(mapId), key.history(mapId), key.removed(mapId)];
 	}
 }

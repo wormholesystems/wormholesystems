@@ -4,9 +4,13 @@
 //!
 //! A signature may reference a catalog type (`signature_types`); `name` holds the raw
 //! scanner type name when nothing matched. Only `wormhole`-group signatures carry
-//! `mass_status` / `time_status` / `size` or a connection. Linking sets `connection_id`,
-//! which fires the `map_*_sync` triggers (migration 0009): the connection and its
-//! signatures reconcile to the worst state per field, then stay in lock-step.
+//! `mass_status` / `time_status` / `size` or a connection, and those are not the
+//! signature's own: they are its hole's (`wormholes`), which the signature at the other
+//! end and the connection drawn for it share. Linking makes the signature's hole and the
+//! connection's one, taking the worst state per field.
+//!
+//! A signature belongs to the map and a system, not to a tab or a node: every tab that
+//! draws the system shows the same list, and a system that is not drawn can have one.
 //!
 //! Paste ([`paste_signatures`]) is upsert-only: it never deletes. Rows that vanished from a
 //! scan go through [`remove_signatures`], which cascades: a connection dies with its last
@@ -51,7 +55,8 @@ pub struct Signature {
     pub time_status: Option<TimeStatus>,
     /// When `time_status` last changed (DB trigger), for "EOL since" displays.
     pub time_status_updated_at: Option<DateTime<Utc>>,
-    /// The connection this signature is one end of, if linked. Only `wormhole` sigs.
+    /// The connection this tab draws for the hole this signature is one end of, if any.
+    /// Only `wormhole` sigs.
     pub connection_id: Option<i64>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -107,38 +112,58 @@ async fn validate_type_for_group(
     Ok(())
 }
 
-async fn fetch_signature_tx(tx: &mut Tx<'_>, map_id: i64, signature_pk: i64) -> Result<Signature> {
-    sqlx::query_as!(
-        Signature,
-        r#"select id, map_id, solar_system_id, signature_id, "group",
-                  signature_type_id, name, size,
-                  mass_status,
-                  time_status,
-                  time_status_updated_at, connection_id, created_at, updated_at
-           from signatures where id = $1 and map_id = $2"#,
-        signature_pk,
-        map_id,
-    )
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or(MapError::NotFound)
-}
+use super::store::signatures::fetch as fetch_signature_tx;
 
-/// `Validation` if the solar system isn't currently placed on the map (signatures hang off
-/// a placement via the `(map_id, solar_system_id)` foreign key).
-async fn ensure_system_placed(tx: &mut Tx<'_>, map_id: i64, solar_system_id: i64) -> Result<()> {
-    let placed = sqlx::query_scalar!(
-        "select exists(select 1 from map_solar_systems where map_id = $1 and solar_system_id = $2)",
-        map_id,
+/// `Validation` unless there is such a solar system. It does not have to be drawn: a scan
+/// is kept for the system, whether or not a tab shows it.
+async fn ensure_system_exists(tx: &mut Tx<'_>, solar_system_id: i64) -> Result<()> {
+    let exists = sqlx::query_scalar!(
+        "select exists(select 1 from solar_systems where id = $1)",
         solar_system_id,
     )
     .fetch_one(&mut **tx)
     .await?
     .unwrap_or(false);
-    if !placed {
-        return Err(MapError::Validation(
-            "the signature's system is not placed on this map".into(),
-        ));
+    if !exists {
+        return Err(MapError::Validation("no such solar system".into()));
     }
+    Ok(())
+}
+
+/// When a scan was last pasted into this system, on any tab of the map.
+async fn pasted_at(
+    tx: &mut Tx<'_>,
+    map_id: i64,
+    solar_system_id: i64,
+) -> Result<Option<DateTime<Utc>>> {
+    Ok(sqlx::query_scalar!(
+        "select signatures_pasted_at from map_systems
+         where map_id = map_root($1) and solar_system_id = $2
+         for update",
+        map_id,
+        solar_system_id,
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten())
+}
+
+async fn set_pasted_at(
+    tx: &mut Tx<'_>,
+    map_id: i64,
+    solar_system_id: i64,
+    at: Option<DateTime<Utc>>,
+) -> Result<()> {
+    sqlx::query!(
+        "insert into map_systems (map_id, solar_system_id, signatures_pasted_at)
+         values (map_root($1), $2, $3)
+         on conflict (map_id, solar_system_id)
+             do update set signatures_pasted_at = excluded.signatures_pasted_at",
+        map_id,
+        solar_system_id,
+        at,
+    )
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }

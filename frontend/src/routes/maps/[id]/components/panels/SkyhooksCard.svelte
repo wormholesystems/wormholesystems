@@ -50,6 +50,7 @@
 	import { routeBatch } from '../../state/route-batch.svelte';
 	import type { MapState } from '../../state/map-state.svelte';
 	import SystemMenu from '../system-menu/SystemMenu.svelte';
+	import SystemName from '../system-menu/SystemName.svelte';
 	import SystemMenuButton from '../system-menu/SystemMenuButton.svelte';
 	import RoutePopover from './RoutePopover.svelte';
 	import Hint from '$lib/components/Hint.svelte';
@@ -262,7 +263,9 @@
 								/>
 								<Hint text={row.skyhook.planet_name} clippedOnly focusable={false}>
 									{#snippet child({ props })}
-										<span class="truncate" {...props}>{row.skyhook.planet_name}</span>
+										<SystemName solarSystemId={row.skyhook.solar_system_id} {...props}>
+											{row.skyhook.planet_name}
+										</SystemName>
 									{/snippet}
 								</Hint>
 							</span>

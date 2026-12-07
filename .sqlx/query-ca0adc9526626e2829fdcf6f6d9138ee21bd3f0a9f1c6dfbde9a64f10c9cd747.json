@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update signatures\n               set \"group\" = $1, signature_type_id = $2, name = $3, updated_at = now()\n               where id = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "signature_group",
+            "kind": {
+              "Enum": [
+                "wormhole",
+                "data",
+                "relic",
+                "gas",
+                "combat",
+                "ore",
+                "homefront",
+                "faction_warfare",
+                "unknown"
+              ]
+            }
+          }
+        },
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ca0adc9526626e2829fdcf6f6d9138ee21bd3f0a9f1c6dfbde9a64f10c9cd747"
+}

@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select p.position_x - r.position_x as \"x!\", p.position_y - r.position_y as \"y!\"\n           from map_solar_systems p\n           join removed_nodes r on r.map_id = p.map_id and r.solar_system_id = p.solar_system_id\n           where p.map_id = $1 and p.solar_system_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "x!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "y!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "0a23c340309de255af4e379db27e1b3672b8846452f1eda2be8375bfb1dee92e"
+}

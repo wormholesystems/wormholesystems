@@ -43,6 +43,7 @@ import type { MapCharacter } from './types/MapCharacter';
 import type { MapConnection } from './types/MapConnection';
 import type { MapEntry } from './types/MapEntry';
 import type { MapSolarSystem } from './types/MapSolarSystem';
+import type { MapSystemView } from './types/MapSystemView';
 import type { MapUserSettings } from './types/MapUserSettings';
 import type { MapView } from './types/MapView';
 import type { MoveSystems } from './types/MoveSystems';
@@ -50,6 +51,8 @@ import type { PasteSignatures } from './types/PasteSignatures';
 import type { RemoveConnection } from './types/RemoveConnection';
 import type { RemoveConnectionJump } from './types/RemoveConnectionJump';
 import type { RemoveSignature } from './types/RemoveSignature';
+import type { RemovedOffer } from './types/RemovedOffer';
+import type { RestoreRemoved } from './types/RestoreRemoved';
 import type { RemoveSignatures } from './types/RemoveSignatures';
 import type { RemoveSystems } from './types/RemoveSystems';
 import type { RenameTab } from './types/RenameTab';
@@ -298,6 +301,8 @@ export function createApi(
 		setNotes: (cmd: SetNotes) => post<null>(`/api/maps/${cmd.map_id}/systems/set-notes`, cmd),
 		systemDetails: (mapId: number, mss: number, signal?: AbortSignal) =>
 			get<SystemDetails>(`/api/maps/${mapId}/systems/${mss}/details`, signal),
+		unplacedSystem: (mapId: number, solarSystemId: number, signal?: AbortSignal) =>
+			get<MapSystemView>(`/api/maps/${mapId}/systems/unplaced/${solarSystemId}`, signal),
 		setRally: (cmd: SetRally) => post<null>(`/api/maps/${cmd.map_id}/systems/set-rally`, cmd),
 		setPinned: (cmd: SetPinned) => post<null>(`/api/maps/${cmd.map_id}/systems/set-pinned`, cmd),
 
@@ -460,6 +465,13 @@ export function createApi(
 			post<Signature>(`/api/maps/${cmd.map_id}/signatures/update`, cmd),
 		removeSignaturesBulk: (cmd: RemoveSignatures) =>
 			post<null>(`/api/maps/${cmd.map_id}/signatures/remove-bulk`, cmd),
+		removedOffer: (mapId: number, solarSystemId: number, signal?: AbortSignal) =>
+			get<RemovedOffer | null>(
+				`/api/maps/${mapId}/removed?solar_system_id=${solarSystemId}`,
+				signal,
+			),
+		restoreRemoved: (cmd: RestoreRemoved) =>
+			post<number>(`/api/maps/${cmd.map_id}/removed/restore`, cmd),
 		pasteSignatures: (cmd: PasteSignatures) =>
 			post<null>(`/api/maps/${cmd.map_id}/signatures/paste`, cmd),
 		linkSignature: (cmd: LinkSignature) =>
