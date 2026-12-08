@@ -56,6 +56,58 @@ fn muted(text: impl Into<SharedString>, theme: &Theme) -> Div {
         .child(text.into())
 }
 
+/// How many steps the setup guide has.
+pub(super) const GUIDE_STEPS: usize = 5;
+
+/// One step of the setup guide: its number, or a check once it is done, what it is, and
+/// what it is about. The controls that do it go under.
+fn guide_step(
+    // `None` once it is done.
+    number: Option<usize>,
+    title: &'static str,
+    about: &'static str,
+    theme: &Theme,
+) -> Div {
+    let done = number.is_none();
+    let mark = if done {
+        theme.success
+    } else {
+        theme.muted_foreground
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .size(rpx(22.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(mark.opacity(0.6))
+                        .text_xs()
+                        .text_color(mark)
+                        .when(done, |d| d.child(icon("icons/check.svg", 12.0, mark)))
+                        .children(number.map(|number| number.to_string())),
+                )
+                .child(
+                    div()
+                        .font_family(HEADING)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                ),
+        )
+        .child(muted(about, theme))
+}
+
 /// A row of toggle buttons, one per choice, the chosen one filled.
 fn segmented<T: Copy + PartialEq + 'static>(
     id: &'static str,
@@ -563,6 +615,251 @@ impl DesktopApp {
             .into_any_element()
     }
 
+    /// One shortcut: what it does, and the key it is on as a button that takes a new one.
+    fn hotkey_row(&self, action: Action, theme: &Theme, cx: &mut Context<'_, Self>) -> Div {
+        let capturing = self.capturing == Some(action);
+        let label = if capturing {
+            "Press keys…".to_string()
+        } else {
+            self.config
+                .hotkeys
+                .get(&action)
+                .filter(|h| !h.is_empty())
+                .map_or_else(|| "Not set".into(), |h| hotkeys::display(h))
+        };
+        let button = ui::button(
+            SharedString::from(format!("hotkey-{action:?}")),
+            label,
+            if capturing {
+                Kind::Selected
+            } else {
+                Kind::Normal
+            },
+            ButtonState::Enabled,
+            theme,
+        )
+        .on_click(cx.listener(move |this, _, window, cx| this.start_capture(action, window, cx)));
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.border.opacity(0.5))
+            .child(div().text_sm().child(action.label()))
+            .child(button)
+    }
+
+    /// The setup guide's window: the step it is on, with the controls that do it, and the
+    /// way to the one before and after.
+    pub(crate) fn guide_view(&mut self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let at = self.guide_step;
+        let step = match at {
+            0 => self.guide_account(&theme, cx),
+            1 => self.guide_map(&theme, cx),
+            2 => self.guide_logs(&theme, cx),
+            3 => self.guide_keys(&theme, cx),
+            _ => self.guide_overlay(&theme, cx),
+        };
+        let dots = (0..GUIDE_STEPS).map(|index| {
+            div().size(rpx(6.0)).rounded_full().bg(if index == at {
+                theme.primary
+            } else {
+                theme.muted_foreground.opacity(0.35)
+            })
+        });
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_3()
+            .h(rpx(52.0))
+            .px_5()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(icon("icons/rocket.svg", 16.0, theme.primary))
+            .child(
+                div()
+                    .flex_1()
+                    .font_family(HEADING)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Set up WormholeSystems"),
+            )
+            .child(muted(format!("Step {} of {GUIDE_STEPS}", at + 1), &theme));
+        let footer = self.guide_footer(dots, &theme, cx);
+        div()
+            .id("guide")
+            .track_focus(&self.capture_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.captured(event, cx)))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.background)
+            .border_1()
+            .border_color(theme.primary.opacity(0.45))
+            .text_color(theme.foreground)
+            .font_family(theme::UI)
+            .child(header)
+            .child(
+                div()
+                    .id("guide-step")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_5()
+                    .child(step),
+            )
+            .child(footer)
+            .into_any_element()
+    }
+
+    /// Under the guide's step: out of it, where it is, and back and on.
+    fn guide_footer(
+        &self,
+        dots: impl Iterator<Item = Div>,
+        theme: &Theme,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let at = self.guide_step;
+        let last = at + 1 == GUIDE_STEPS;
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(rpx(52.0))
+            .px_5()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                ui::button(
+                    "guide-skip",
+                    "Skip setup",
+                    Kind::Normal,
+                    ButtonState::Enabled,
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.finish_guide(cx))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .justify_center()
+                    .gap_2()
+                    .children(dots),
+            )
+            .child(
+                ui::button(
+                    "guide-back",
+                    "Previous",
+                    Kind::Normal,
+                    ButtonState::from(at > 0),
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.guide_go(-1, cx))),
+            )
+            .child(
+                ui::button(
+                    "guide-next",
+                    if last { "Done" } else { "Next" },
+                    Kind::Primary,
+                    ButtonState::Enabled,
+                    theme,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if last {
+                        this.finish_guide(cx);
+                    } else {
+                        this.guide_go(1, cx);
+                    }
+                })),
+            )
+    }
+
+    fn guide_account(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> Div {
+        guide_step(
+            self.account.is_none().then_some(1),
+            "Sign in with a token",
+            "The app talks to the mapper as you, with a token instead of your EVE login. \"Make a token\" opens the website's Settings, Tokens page: create one there, copy it, paste it into the second field and sign in. The first field is the server, and only changes if you run your own.",
+            theme,
+        )
+        .child(self.account_panel(theme, cx))
+    }
+
+    fn guide_map(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> Div {
+        guide_step(
+            self.config.map_id.is_none().then_some(2),
+            "Pick your map",
+            "Scans, jumps and routes go to this map. You can change it any time in Settings.",
+            theme,
+        )
+        .children(self.maps_panel(theme, cx))
+        .when(self.account.is_none(), |d| {
+            d.child(muted(
+                "Your maps are listed here once you are signed in, one step back.",
+                theme,
+            ))
+        })
+    }
+
+    fn guide_logs(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> Div {
+        guide_step(
+            self.characters.is_empty().then_some(3),
+            "Let it see where you are",
+            "The app knows your system from EVE's chat logs, with no delay. In EVE, open the chat settings and turn on \"Log Chat to File\", then log a character in. The folder is found on its own; set it here only if EVE keeps its logs somewhere unusual.",
+            theme,
+        )
+        .child(self.logs_panel(theme, cx))
+    }
+
+    /// The guide's step for the keys worth setting first.
+    fn guide_keys(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> Div {
+        let mut keys = panel("Keys", theme);
+        for action in [
+            Action::Destination,
+            Action::ToggleOverlay,
+            Action::PasteScan,
+        ] {
+            keys = keys.child(self.hotkey_row(action, theme, cx));
+        }
+        keys = keys.child(muted(
+            "Click a key and press the new one. Esc cancels, Backspace clears. The rest are on the Shortcuts page.",
+            theme,
+        ));
+        guide_step(
+            None,
+            "Choose your keys",
+            "These work while the game has focus. The search finds a system, alias, station or pilot and sets your destination through the chain. Paste sends the probe scan in your clipboard to the system you are in.",
+            theme,
+        )
+        .child(keys)
+    }
+
+    /// The guide's step that shows the overlay.
+    fn guide_overlay(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> Div {
+        let shown = self.overlay.is_some();
+        guide_step(
+            (!shown).then_some(5),
+            "Try the overlay",
+            "A small list of the system's signatures that sits over the game, and the place a jump asks which signature it was. Where it sits and what it shows is under Settings, Overlay.",
+            theme,
+        )
+        .child(
+            div().flex().child(
+                ui::button(
+                    "guide-overlay",
+                    if shown { "Hide the overlay" } else { "Show the overlay" },
+                    Kind::Normal,
+                    ButtonState::Enabled,
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_overlay(cx))),
+            ),
+        )
+    }
+
     fn shortcuts_page(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let target = match &self.last {
@@ -580,41 +877,7 @@ impl DesktopApp {
             if action == Action::CopyBookmark {
                 list = list.child(div().pt_2().child(muted(target.clone(), &theme)));
             }
-            let capturing = self.capturing == Some(action);
-            let label = if capturing {
-                "Press keys…".to_string()
-            } else {
-                self.config
-                    .hotkeys
-                    .get(&action)
-                    .filter(|h| !h.is_empty())
-                    .map_or_else(|| "Not set".into(), |h| hotkeys::display(h))
-            };
-            let button = ui::button(
-                SharedString::from(format!("hotkey-{action:?}")),
-                label,
-                if capturing {
-                    Kind::Selected
-                } else {
-                    Kind::Normal
-                },
-                ButtonState::Enabled,
-                &theme,
-            )
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.start_capture(action, window, cx)),
-            );
-            list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(theme.border.opacity(0.5))
-                    .child(div().text_sm().child(action.label()))
-                    .child(button),
-            );
+            list = list.child(self.hotkey_row(action, &theme, cx));
         }
         list = list.child(muted(
             "Click a key and press the new one. Esc cancels, Backspace clears.",
@@ -1194,6 +1457,16 @@ impl DesktopApp {
                             .on_click(|_, _, cx| {
                                 cx.open_url(&format!("https://github.com/{}", crate::update::REPO));
                             }),
+                        )
+                        .child(
+                            ui::button(
+                                "guide",
+                                "Setup guide",
+                                Kind::Normal,
+                                ButtonState::Enabled,
+                                theme,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.open_guide(cx))),
                         )
                         .child(
                             ui::button(

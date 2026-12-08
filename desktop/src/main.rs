@@ -10,6 +10,7 @@ mod config;
 mod destination;
 mod focus;
 mod fresh;
+mod guide;
 mod home;
 mod hotkeys;
 mod instance;
@@ -93,10 +94,15 @@ fn main() {
             window: None,
             tray: Tray::new(),
         });
-        if config::Config::starts_minimized() {
+        // A first launch opens the setup guide in place of the main window.
+        let first = config::Config::first_run();
+        if first || config::Config::starts_minimized() {
             open(Start::Quiet, cx);
         } else {
             open_main(cx);
+        }
+        if let (true, Some(app)) = (first, cx.global::<Shell>().app.clone()) {
+            app.update(cx, app::DesktopApp::open_guide);
         }
         // The overlay and the alias dialog are windows too, so the app runs on with the
         // main one closed. Without a tray there would be nothing left to quit it from.
@@ -169,7 +175,7 @@ enum Start {
 }
 
 /// Bring the main window up, opening it again around the running app if it was closed.
-fn open_main(cx: &mut App) {
+pub(crate) fn open_main(cx: &mut App) {
     open(Start::Shown, cx);
 }
 

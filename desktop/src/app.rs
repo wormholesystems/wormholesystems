@@ -154,6 +154,9 @@ pub(crate) struct DesktopApp {
     focus: Focus,
     focus_rx: Option<std::sync::mpsc::Receiver<Focus>>,
     capture_focus: FocusHandle,
+    /// The setup guide's window while it is open, and the step it is on.
+    guide: Option<AnyWindowHandle>,
+    guide_step: usize,
     hotkeys: Registry,
     clipboard: Option<arboard::Clipboard>,
     overlay: Option<AnyWindowHandle>,
@@ -257,6 +260,8 @@ impl DesktopApp {
             focus: Focus::Unknown,
             focus_rx: Some(focus::watch()),
             capture_focus: cx.focus_handle(),
+            guide: None,
+            guide_step: 0,
             hotkeys,
             clipboard: arboard::Clipboard::new().ok(),
             overlay: None,
@@ -282,11 +287,7 @@ impl DesktopApp {
         this.tasks.push(Self::refresh_loop(cx));
         this.tasks.push(Self::update_loop(cx));
         this.tasks.push(Self::heartbeat_loop(cx));
-        if this.config.token.is_empty() {
-            this.page = Page::Settings;
-        } else {
-            this.connect(cx);
-        }
+        this.start(cx);
         if open_overlay {
             this.open_overlay(cx);
         }
@@ -924,6 +925,68 @@ impl DesktopApp {
         };
         self.subscriptions =
             Self::subscribe(&self.chatlog_dir, &type_search, &self.sigs, window, cx);
+    }
+
+    /// Where the window opens: on the settings with nobody signed in, and otherwise
+    /// signed in and on the signatures.
+    fn start(&mut self, cx: &mut Context<'_, Self>) {
+        if self.config.token.is_empty() {
+            self.page = Page::Settings;
+        } else {
+            self.connect(cx);
+        }
+    }
+
+    pub(crate) fn appearance(&self) -> Appearance {
+        self.config.appearance
+    }
+
+    /// Open the setup guide at its first step, or bring it to the front.
+    pub(crate) fn open_guide(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(guide) = self.guide
+            && guide
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        {
+            return;
+        }
+        self.guide_step = 0;
+        // Once this is done with: the guide draws the app, so it cannot open inside it.
+        let app = cx.entity();
+        cx.defer(move |cx| match crate::guide::open(app.clone(), cx) {
+            Ok(guide) => app.update(cx, |app, _| app.guide = Some(guide)),
+            Err(err) => app.update(cx, |app, cx| {
+                app.note(
+                    Level::Problem,
+                    format!("Could not open the setup guide: {err}"),
+                );
+                cx.notify();
+            }),
+        });
+    }
+
+    /// The guide is done with, or put away: close it, and on to the main window.
+    fn finish_guide(&mut self, cx: &mut Context<'_, Self>) {
+        self.config.onboarded = true;
+        self.save();
+        if let Some(guide) = self.guide.take() {
+            let _ = guide.update(cx, |_, window, _| window.remove_window());
+        }
+        if self.account.is_some() && self.config.map_id.is_some() {
+            self.page = Page::Signatures;
+        }
+        cx.notify();
+        cx.defer(crate::open_main);
+    }
+
+    /// Go `by` steps on in the guide, or back.
+    fn guide_go(&mut self, by: isize, cx: &mut Context<'_, Self>) {
+        self.guide_step = self
+            .guide_step
+            .saturating_add_signed(by)
+            .min(pages::GUIDE_STEPS - 1);
+        self.capturing = None;
+        cx.notify();
     }
 
     fn toggle_start_minimized(&mut self, cx: &mut Context<'_, Self>) {
