@@ -27,6 +27,9 @@ pub(crate) struct Config {
     /// Start without the main window: in the tray, or minimized where there is none. The
     /// overlay opens as its own setting says either way.
     pub start_minimized: bool,
+    /// Whether the setup guide was gone through, or put away. Until then a launch opens
+    /// it in place of the main window.
+    pub onboarded: bool,
     /// The character whose system pastes go to and whose jumps are mapped; `None` follows
     /// whoever moved last.
     pub tracked: Option<String>,
@@ -214,6 +217,7 @@ impl Default for Config {
             chatlog_dir: None,
             copy_on_jump: true,
             start_minimized: false,
+            onboarded: false,
             hotkeys: Action::defaults(),
             pick_modifiers: "control+alt".into(),
             appearance: Appearance::System,
@@ -247,6 +251,8 @@ impl Config {
                 for (action, key) in Action::defaults() {
                     config.hotkeys.entry(action).or_insert(key);
                 }
+                // Signed in before there was a guide: nothing left to set up.
+                config.onboarded |= !config.token.is_empty();
                 (config, None)
             }
             Err(err) => {
@@ -270,6 +276,16 @@ impl Config {
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| toml::from_str::<Config>(&text).ok())
             .is_some_and(|config| config.start_minimized)
+    }
+
+    /// Whether nobody has set the app up yet: no settings, or none that say the guide was
+    /// gone through or that hold a token. Settings that do not parse are not a first run.
+    pub(crate) fn first_run() -> bool {
+        let Some(text) = path().and_then(|path| std::fs::read_to_string(path).ok()) else {
+            return true;
+        };
+        toml::from_str::<Config>(&text)
+            .is_ok_and(|config| !config.onboarded && config.token.is_empty())
     }
 
     pub(crate) fn save(&self) -> Result<()> {

@@ -15,13 +15,14 @@ use gpui_kit::component::Theme;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Context, Div, Entity, FontWeight, Hsla, Image,
     ImageFormat, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render,
-    Styled, Subscription, Svg, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, div, img, point, px, size, svg,
+    ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Svg, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, img, point, px, size,
+    svg,
 };
 
 use crate::api::Routing;
 use crate::api::{Client, PilotHit, StationHit, SystemHit};
-use crate::home::{Entrance, Mapped, Near, Shortcut, WayHome, Ways};
+use crate::home::{Entrance, Leg, Mapped, Near, Shortcut, WayHome, Ways};
 use crate::routing::Setting;
 use crate::theme::HEADING;
 use crate::ui::rpx;
@@ -143,6 +144,49 @@ pub(crate) struct Pilot {
     pub name: String,
     pub portrait: Option<Arc<Image>>,
 }
+
+/// Of the systems the map calls like `typed`, those whose alias starts with it, the one
+/// called exactly that first. What a single letter finds: by name it would be half the map.
+fn by_alias(mapped: Vec<Mapped>, typed: &str) -> Vec<Mapped> {
+    let typed = typed.to_lowercase();
+    let alias = |one: &Mapped| one.alias.as_deref().unwrap_or_default().to_lowercase();
+    let mut found: Vec<Mapped> = mapped
+        .into_iter()
+        .filter(|one| alias(one).starts_with(&typed))
+        .collect();
+    found.sort_by_key(|one| alias(one) != typed);
+    found
+}
+
+/// The whole way to a system, as far as it is known.
+#[derive(Debug)]
+enum Whole {
+    Asked,
+    None,
+    Found(Vec<Leg>),
+}
+
+/// How the lines of a way are counted off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lines {
+    /// A line for each stretch: so many jumps, or a hole.
+    Stretches,
+    /// A line for every jump, numbered.
+    Jumps,
+}
+
+/// How much of the way to the selected row is spelled out under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spelled {
+    No,
+    /// Where the holes are taken, a line for each stretch.
+    Stops,
+    /// Every jump.
+    Full,
+}
+
+/// How many jumps of a whole way show at once; the rest is scrolled to.
+const ROUTE_LINES: f32 = 12.0;
 
 /// The route settings listed to be changed.
 #[derive(Debug, Default)]
@@ -313,7 +357,11 @@ pub(crate) struct DestinationDialog {
     home: Option<WayHome>,
     selected: usize,
     /// Whether the way to the selected row is spelled out under it.
-    expanded: bool,
+    expanded: Spelled,
+    /// The whole way to a system, once it is asked for: which system, and the way when it
+    /// is worked out, `None` inside when there is none.
+    route: Option<(i64, Whole)>,
+    route_scroll: ScrollHandle,
     /// The route settings, while they are listed in place of what was found.
     settings: Option<Panel>,
     /// Counts the searches asked for, so an answer that comes back late is dropped.
@@ -361,7 +409,9 @@ impl DestinationDialog {
             shortcuts: HashMap::new(),
             home: None,
             selected: 0,
-            expanded: false,
+            expanded: Spelled::No,
+            route: None,
+            route_scroll: ScrollHandle::new(),
             settings: None,
             asked: 0,
             searching: false,
@@ -447,7 +497,9 @@ impl DestinationDialog {
             }
             _ => None,
         };
-        if query.chars().count() < 2 {
+        // One letter is enough for an alias, which is often one digit, and for nothing else.
+        let short = query.chars().count() < 2;
+        if query.is_empty() {
             self.hits = home.into_iter().collect();
             self.selected = 0;
             self.searching = false;
@@ -478,7 +530,11 @@ impl DestinationDialog {
             }
             let Ok((ways, flying, pilots)) = this.read_with(cx, |this, _| {
                 let flying = this.pilot().map(|pilot| pilot.name.clone());
-                let pilots = pilots_named(&this.on_map, &query, flying.as_deref());
+                let pilots = if short {
+                    Vec::new()
+                } else {
+                    pilots_named(&this.on_map, &query, flying.as_deref())
+                };
                 (Arc::clone(&this.find_home), flying, pilots)
             }) else {
                 return;
@@ -487,15 +543,22 @@ impl DestinationDialog {
                 .background_spawn({
                     let query = query.clone();
                     async move {
-                        let hits = listed(Found {
-                            systems: client.search_systems(&query).unwrap_or_default(),
-                            mapped: ways.called(&query, flying.as_deref()),
-                            near: ways.nearest(&query, flying.as_deref(), NEAR),
-                            pilots,
-                            // A server from before stations could be searched finds
-                            // systems only.
-                            stations: client.search_stations(&query).unwrap_or_default(),
-                        });
+                        let hits = if short {
+                            listed(Found {
+                                mapped: by_alias(ways.called(&query, flying.as_deref()), &query),
+                                ..Found::default()
+                            })
+                        } else {
+                            listed(Found {
+                                systems: client.search_systems(&query).unwrap_or_default(),
+                                mapped: ways.called(&query, flying.as_deref()),
+                                near: ways.nearest(&query, flying.as_deref(), NEAR),
+                                pilots,
+                                // A server from before stations could be searched finds
+                                // systems only.
+                                stations: client.search_stations(&query).unwrap_or_default(),
+                            })
+                        };
                         let systems: Vec<i64> = hits.iter().filter_map(Target::system_id).collect();
                         let shortcuts = ways.shortcuts(&systems, flying.as_deref());
                         (hits, shortcuts)
@@ -509,6 +572,7 @@ impl DestinationDialog {
                 this.searching = false;
                 this.hits = home.into_iter().chain(hits).collect();
                 this.shortcuts = shortcuts;
+                this.forget_route();
                 this.fetch_pictures(cx);
                 this.selected = 0;
                 cx.notify();
@@ -630,11 +694,19 @@ impl DestinationDialog {
             cx.stop_propagation();
             return self.nudge(1, cx);
         }
-        if !self.expanded && self.shortcut(self.selected).is_some() {
-            cx.stop_propagation();
-            self.expanded = true;
-            cx.notify();
+        let stops = self.shortcut(self.selected).is_some();
+        let to = self.hits.get(self.selected).and_then(Target::system_id);
+        let next = match (self.expanded, to) {
+            (Spelled::No, _) if stops => Spelled::Stops,
+            (Spelled::No | Spelled::Stops, Some(_)) => Spelled::Full,
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.expanded = next;
+        if let (Spelled::Full, Some(to)) = (next, to) {
+            self.find_route(to, cx);
         }
+        cx.notify();
     }
 
     fn put_away(&mut self, cx: &mut Context<'_, Self>) {
@@ -642,11 +714,68 @@ impl DestinationDialog {
             cx.stop_propagation();
             return self.nudge(-1, cx);
         }
-        if self.expanded {
-            cx.stop_propagation();
-            self.expanded = false;
-            cx.notify();
+        let stops = self.shortcut(self.selected).is_some();
+        let back = match self.expanded {
+            Spelled::No => return,
+            Spelled::Full if stops => Spelled::Stops,
+            Spelled::Full | Spelled::Stops => Spelled::No,
+        };
+        cx.stop_propagation();
+        self.expanded = back;
+        cx.notify();
+    }
+
+    /// What is listed changed, or how routes are worked out: the whole way shown was for
+    /// what was there before.
+    fn forget_route(&mut self) {
+        self.route = None;
+        if self.expanded == Spelled::Full {
+            self.expanded = Spelled::Stops;
         }
+    }
+
+    /// Work out the whole way to the system `to`, unless it is the one already asked for.
+    fn find_route(&mut self, to: i64, cx: &mut Context<'_, Self>) {
+        if self.route.as_ref().is_some_and(|(known, _)| *known == to) {
+            return;
+        }
+        self.route = Some((to, Whole::Asked));
+        self.route_scroll.set_offset(point(px(0.0), px(0.0)));
+        let ways = Arc::clone(&self.find_home);
+        let pilot = self.pilot().map(|pilot| pilot.name.clone());
+        cx.spawn(async move |this, cx| {
+            let legs = cx
+                .background_spawn(async move { ways.route(to, pilot.as_deref()) })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some((asked, found)) = &mut this.route
+                    && *asked == to
+                {
+                    *found = legs.map_or(Whole::None, Whole::Found);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Scroll the whole way by one line, when it is spelled out and has more that way.
+    fn scroll_route(&self, step: isize) -> bool {
+        if self.expanded != Spelled::Full {
+            return false;
+        }
+        let (at, most) = (self.route_scroll.offset(), self.route_scroll.max_offset());
+        let top = self.route_scroll.top_item();
+        let to = if step > 0 && at.y > -most.y {
+            top + 1
+        } else if step < 0 && at.y < px(0.0) {
+            top.saturating_sub(1)
+        } else {
+            return false;
+        };
+        self.route_scroll.scroll_to_top_of_item(to);
+        true
     }
 
     /// List the route settings in place of what was found, or put them away again.
@@ -656,6 +785,7 @@ impl DestinationDialog {
             if let (true, Some(routing)) = (panel.changed, panel.routing) {
                 self.find_home = Arc::new(self.find_home.under(routing));
                 self.shortcuts.clear();
+                self.forget_route();
                 self.find_way_home(cx);
             }
             return cx.notify();
@@ -766,7 +896,15 @@ impl DestinationDialog {
             _ => return,
         };
         cx.stop_propagation();
+        // A whole way that runs on is read to its end before the next row is turned to.
+        if self.scroll_route(step) {
+            return cx.notify();
+        }
         self.selected = stepped(self.selected, step, self.hits.len());
+        // The whole way was this row's: the next one starts with its stops.
+        if self.expanded == Spelled::Full {
+            self.expanded = Spelled::Stops;
+        }
         cx.notify();
     }
 }
@@ -1117,21 +1255,23 @@ const STEP: f32 = 28.0;
 /// The way to a row, under it: one line for each run of gates and each hole, top down,
 /// each with how it is flown and what the system it ends in is.
 fn steps(
-    shortcut: &Shortcut,
+    legs: &[Leg],
+    lines: Lines,
     pictures: &HashMap<String, Option<Arc<Image>>>,
     theme: &Theme,
 ) -> Vec<Div> {
     let muted = theme.muted_foreground;
-    let last = shortcut.legs.len().saturating_sub(1);
-    shortcut
-        .legs
-        .iter()
+    let last = legs.len().saturating_sub(1);
+    legs.iter()
         .enumerate()
         .map(|(index, leg)| {
-            let (how, color) = if leg.hole {
-                ("hole".to_string(), theme.primary)
-            } else {
-                (jumps(leg.jumps, "jump", "jumps"), muted)
+            let color = if leg.hole { theme.primary } else { muted };
+            let how = match (lines == Lines::Jumps, leg.hole) {
+                // Every jump on its own line: which one it is, and how it is made.
+                (true, true) => format!("{}  hole", index + 1),
+                (true, false) => format!("{}  gate", index + 1),
+                (false, true) => "hole".to_string(),
+                (false, false) => jumps(leg.jumps, "jump", "jumps"),
             };
             let system = leg.system.as_ref();
             let (class, class_color) = system.map_or(("?", muted), |system| {
@@ -1218,6 +1358,40 @@ fn steps(
                 )
         })
         .collect()
+}
+
+impl DestinationDialog {
+    /// Every jump of the way to the selected row, in a list that scrolls when it is long.
+    fn whole_way(&self, theme: &Theme) -> gpui_kit::AnyElement {
+        let note = |text: &'static str| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(rpx(STEP))
+                .pl(rpx(34.0))
+                .bg(theme.primary.opacity(0.06))
+                .text_size(rpx(12.0))
+                .text_color(theme.muted_foreground)
+                .child(text)
+                .into_any_element()
+        };
+        match self.route.as_ref().map(|(_, found)| found) {
+            None | Some(Whole::Asked) => note("Working out the route…"),
+            Some(Whole::None) => note("No route from where this pilot is."),
+            Some(Whole::Found(legs)) if legs.is_empty() => note("Already there."),
+            Some(Whole::Found(legs)) => div()
+                .id("destination-route")
+                .flex()
+                .flex_col()
+                .flex_none()
+                .max_h(rpx(STEP * ROUTE_LINES))
+                .overflow_y_scroll()
+                .track_scroll(&self.route_scroll)
+                .children(steps(legs, Lines::Jumps, &self.pictures, theme))
+                .into_any_element(),
+        }
+    }
 }
 
 const PROMPT: &str = "Type a system, an alias, a station or a pilot, or h for home.";
@@ -1505,9 +1679,16 @@ impl Render for DestinationDialog {
             rows.push(
                 row(index, target, pictures, shortcut, selected, &theme, cx).into_any_element(),
             );
-            if let Some(shortcut) = shortcut.filter(|_| self.expanded && index == selected) {
-                let steps = steps(shortcut, &self.pictures, &theme);
-                rows.extend(steps.into_iter().map(IntoElement::into_any_element));
+            if index != selected {
+                continue;
+            }
+            match (self.expanded, shortcut) {
+                (Spelled::Stops, Some(shortcut)) => {
+                    let steps = steps(&shortcut.legs, Lines::Stretches, &self.pictures, &theme);
+                    rows.extend(steps.into_iter().map(IntoElement::into_any_element));
+                }
+                (Spelled::Full, _) => rows.push(self.whole_way(&theme).into_any_element()),
+                _ => {}
             }
         }
         // As the window was sized when it was opened.

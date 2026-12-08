@@ -401,6 +401,32 @@ impl Chain {
         })
     }
 
+    /// The whole way from `from` to `to` as it is flown, one leg for every jump. `None`
+    /// when there is no way.
+    pub(crate) fn route(
+        &self,
+        from: i64,
+        to: i64,
+        gates: &HashMap<i64, Vec<i64>>,
+    ) -> Option<Vec<Leg>> {
+        let (reached, came_from) = self.explore(from, &|id| id == to, 1, gates);
+        reached.first()?;
+        let legs = steps(to, &came_from)
+            .into_iter()
+            .map(|(_, at, hole)| {
+                let placed = self.placed.iter().find(|(_, system)| system.id == at);
+                Leg {
+                    hole,
+                    jumps: 1,
+                    to: at,
+                    alias: placed.and_then(|(alias, _)| alias.clone()),
+                    system: placed.map(|(_, system)| system.clone()),
+                }
+            })
+            .collect();
+        Some(legs)
+    }
+
     /// Outward from `from`, cheapest first, until `limit` systems `wanted` holds for are
     /// reached: those, nearest first, and for every system settled where it was come from
     /// and whether by hole. Among ways that cost the same, the one with fewer holes.
@@ -668,6 +694,27 @@ impl Ways {
             }
         }
         shortcuts
+    }
+
+    /// The whole way for `pilot` to the system `to`, every jump of it, each with what the
+    /// system it lands in is. `None` when there is no way or nobody knows where they are.
+    pub(crate) fn route(&self, to: i64, pilot: Option<&str>) -> Option<Vec<Leg>> {
+        let current = self.snapshot.as_ref()?;
+        let from = pilot
+            .and_then(|p| self.places.get(p))
+            .and_then(|here| self.locate(current, here))?;
+        let mut legs = self.chain(current).route(from, to, &self.gates)?;
+        let ids: Vec<i64> = legs.iter().map(|leg| leg.to).collect();
+        // The server names so many at once.
+        for some in ids.chunks(200) {
+            let known = self.client.resolve_systems(some).unwrap_or_default();
+            for leg in &mut legs {
+                if let Some(system) = known.iter().find(|system| system.id == leg.to) {
+                    leg.system = Some(system.clone());
+                }
+            }
+        }
+        Some(legs)
     }
 
     /// The `limit` nearest of what `query` asks for, from where `pilot` is. Nothing when
