@@ -961,3 +961,41 @@ async fn moving_several_systems_undoes_and_redoes_together() {
     redo(&pool, w.owner, body).await.unwrap();
     assert_eq!(positions().await, moved);
 }
+
+/// Intel outlasts the node: the hole a group lives in is found by the group's name after
+/// the system has gone from the map.
+#[tokio::test]
+async fn a_system_off_the_map_is_found_by_the_occupier_noted_on_it() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    let id = place_at(&pool, w.owner, w.map_id, SYS_A, 0.0).await;
+    set_occupier(
+        &pool,
+        w.owner,
+        SetOccupier {
+            map_id: w.map_id,
+            map_solar_system_id: id,
+            occupier: Some("Hard Knocks".into()),
+        },
+    )
+    .await
+    .unwrap();
+    remove_system(
+        &pool,
+        w.owner,
+        RemoveSystem {
+            map_id: w.map_id,
+            map_solar_system_id: id,
+        },
+    )
+    .await
+    .unwrap();
+
+    let hits = wormholesystems::maps::search::search_map(&pool, w.map_id, Role::Member, "knocks")
+        .await
+        .unwrap();
+    let hit = hits.iter().find(|hit| hit.system.id == SYS_A).unwrap();
+    assert_eq!(hit.matched, "occupier");
+    assert_eq!(hit.map_solar_system_id, None);
+    assert_eq!(hit.occupying_group.as_deref(), Some("Hard Knocks"));
+}
