@@ -77,10 +77,13 @@ export interface TrackerHost {
 	connections(): MapConnection[];
 	sigs(): Signature[];
 	grid(): GridConfig;
-	settings(): Pick<
-		MapUserSettings,
-		'tracking_allowed' | 'prompt_for_signature' | 'suggest_alias' | 'tracked_character_ids'
-	> | null;
+	settings():
+		| (Pick<
+				MapUserSettings,
+				'tracking_allowed' | 'prompt_for_signature' | 'suggest_alias' | 'tracked_character_ids'
+		  > &
+				Partial<Pick<MapUserSettings, 'track_capsules'>>)
+		| null;
 	/** The alias the map's naming strategy gives a system reached from `origin`. */
 	suggestAlias(origin: number, targetSystem: number): Promise<string | null>;
 	/** The map's ignore list: a jump into one of these is flown, not mapped. */
@@ -135,6 +138,8 @@ export class JumpTracker {
 			// mapping them here too only races it. It works on whichever tab draws the
 			// system the pilot is in, so that holds on every tab of the map.
 			if (pilot.desktop_map_id === this.map.rootId()) continue;
+			// A pod that changes system has as likely woken up in a clone as taken a hole.
+			if (pilot.in_capsule && !this.map.settings()?.track_capsules) continue;
 			if (jump) jumps.push({ ...jump, pilot: pilot.name });
 		}
 		// A pilot dropped from the set starts over when brought back, rather than arriving

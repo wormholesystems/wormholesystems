@@ -50,6 +50,11 @@ preselect_signature: boolean,
  */
 suggest_alias: boolean, 
 /**
+ * Map this user's jumps while they fly a capsule too. Off, a pod that changes system
+ * is taken for one that woke up in a clone.
+ */
+track_capsules: boolean, 
+/**
  * Put the new connection's bookmark on the clipboard once the jump is mapped.
  */
 copy_bookmark: boolean, 

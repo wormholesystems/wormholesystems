@@ -440,6 +440,9 @@ struct MapCharacter {
 struct CharacterRef {
     character_id: i64,
     name: String,
+    /// Not said by a server from before it looked.
+    #[serde(default)]
+    in_capsule: bool,
 }
 
 /// The per-user map settings the app follows.
@@ -447,6 +450,9 @@ struct CharacterRef {
 pub(crate) struct UserSettings {
     #[serde(default)]
     pub suggest_alias: bool,
+    /// Map jumps made in a capsule too.
+    #[serde(default)]
+    pub track_capsules: bool,
     /// List a system's statics first when picking a wormhole's type.
     #[serde(default)]
     pub show_statics_first: bool,
@@ -997,6 +1003,14 @@ impl Client {
         };
         self.post::<serde_json::Value>(path, &body)?;
         Ok(())
+    }
+
+    /// Whether the server last saw `character` flying a capsule.
+    pub(crate) fn in_capsule(&self, character: &str) -> Result<bool> {
+        let mine: Vec<CharacterRef> = self.get("/api/me/characters")?;
+        Ok(mine
+            .iter()
+            .any(|c| c.in_capsule && c.name.eq_ignore_ascii_case(character)))
     }
 
     /// Tell the server which characters' jumps this app maps onto `map_id`, so the website

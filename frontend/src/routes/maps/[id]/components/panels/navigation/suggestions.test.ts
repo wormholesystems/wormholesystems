@@ -18,6 +18,7 @@ function pilot(
 		needs_login: false,
 		missing_scopes: [],
 		desktop_map_id: null,
+		in_capsule: false,
 		...over,
 	};
 }
