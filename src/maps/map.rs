@@ -516,7 +516,14 @@ pub async fn read_map(
 
     let systems = system_views(pool, cmd.map_id).await?;
 
-    let connections = super::connection::connections_with_stats(pool, cmd.map_id, None).await?;
+    let mut connections = super::connection::connections_with_stats(pool, cmd.map_id, None).await?;
+    // A guest with a link sees the map, not who flies on it.
+    if reader.actor.is_none() {
+        for connection in &mut connections {
+            connection.created_by = None;
+            connection.updated_by = None;
+        }
+    }
 
     // Whether the acting character is covered, a different question from whether the user
     // is. A guest has no character, and nothing to warn about.

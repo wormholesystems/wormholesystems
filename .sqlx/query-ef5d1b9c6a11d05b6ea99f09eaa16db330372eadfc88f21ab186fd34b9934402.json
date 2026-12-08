@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id as \"id!\", from_system as \"from_system!\", to_system as \"to_system!\",\n                  type as \"kind!\", mass_status, time_status, size,\n                  preserve_mass as \"preserve_mass!\", created_at as \"created_at?\",\n                  time_status_updated_at\n           from tab_connections\n           where map_id = $1 and (from_system = any($2) or to_system = any($2))",
+  "query": "select id as \"id!\", from_system as \"from_system!\", to_system as \"to_system!\",\n                  type as \"kind!\", mass_status, time_status, size,\n                  preserve_mass as \"preserve_mass!\", created_at as \"created_at?\",\n                  time_status_updated_at, created_by\n           from tab_connections\n           where map_id = $1 and (from_system = any($2) or to_system = any($2))",
   "describe": {
     "columns": [
       {
@@ -157,6 +157,17 @@
             "name": "time_status_updated_at"
           }
         }
+      },
+      {
+        "ordinal": 10,
+        "name": "created_by",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "created_by"
+          }
+        }
       }
     ],
     "parameters": {
@@ -175,8 +186,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "677ffde36400172888b94d36e22f951c6ddb84215333dbb24a5e29416baa527b"
+  "hash": "ef5d1b9c6a11d05b6ea99f09eaa16db330372eadfc88f21ab186fd34b9934402"
 }

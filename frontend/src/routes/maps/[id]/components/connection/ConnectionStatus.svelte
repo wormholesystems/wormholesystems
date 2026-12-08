@@ -77,12 +77,21 @@
 		}
 	});
 
-	const createdMs = $derived(
-		Math.min(Date.parse(connection.created_at), ...sigs.map((s) => Date.parse(s.created_at))),
+	// Whoever made the earliest of them drew the hole, and whoever touched the latest changed
+	// it last.
+	const rows = $derived([connection, ...sigs]);
+	const created = $derived(
+		rows.reduce((first, row) =>
+			Date.parse(row.created_at) < Date.parse(first.created_at) ? row : first,
+		),
 	);
-	const updatedMs = $derived(
-		Math.max(Date.parse(connection.updated_at), ...sigs.map((s) => Date.parse(s.updated_at))),
+	const updated = $derived(
+		rows.reduce((last, row) =>
+			Date.parse(row.updated_at) > Date.parse(last.updated_at) ? row : last,
+		),
 	);
+	const createdMs = $derived(Date.parse(created.created_at));
+	const updatedMs = $derived(Date.parse(updated.updated_at));
 
 	function ago(ms: number): string {
 		return timeAgo(ms, new Date(clock.current));
@@ -159,14 +168,18 @@
 			<span>Created</span>
 			<Tooltip.Root>
 				<Tooltip.Trigger class="cursor-help text-right">{ago(createdMs)}</Tooltip.Trigger>
-				<Tooltip.Content>{utcShort(createdMs)}</Tooltip.Content>
+				<Tooltip.Content>
+					{utcShort(createdMs)}{created.created_by ? ` · ${created.created_by}` : ''}
+				</Tooltip.Content>
 			</Tooltip.Root>
 		</div>
 		<div class="col-span-full grid grid-cols-subgrid">
 			<span>Updated</span>
 			<Tooltip.Root>
 				<Tooltip.Trigger class="cursor-help text-right">{ago(updatedMs)}</Tooltip.Trigger>
-				<Tooltip.Content>{utcShort(updatedMs)}</Tooltip.Content>
+				<Tooltip.Content>
+					{utcShort(updatedMs)}{updated.updated_by ? ` · ${updated.updated_by}` : ''}
+				</Tooltip.Content>
 			</Tooltip.Root>
 		</div>
 	</div>

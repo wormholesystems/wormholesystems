@@ -144,8 +144,15 @@ pub async fn list_signatures(
     Path(map_id): Path<i64>,
     Query(share): Query<ShareQuery>,
 ) -> ApiResult<Vec<Signature>> {
-    read_map_as(&state, &creds, map_id, &share).await?;
-    let sigs = crate::maps::signatures::read_signatures(&state.db, map_id).await?;
+    let reader = read_map_as(&state, &creds, map_id, &share).await?;
+    let mut sigs = crate::maps::signatures::read_signatures(&state.db, map_id).await?;
+    // A guest with a link sees the map, not who flies on it.
+    if reader.actor.is_none() {
+        for sig in &mut sigs {
+            sig.created_by = None;
+            sig.updated_by = None;
+        }
+    }
     Ok(Json(sigs))
 }
 

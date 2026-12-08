@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select c.id as \"id!\", c.map_id as \"map_id!\", c.from_system as \"from_system!\",\n                  c.to_system as \"to_system!\", c.type as \"kind!\",\n                  c.mass_status,\n                  c.time_status,\n                  c.size,\n                  (select count(*) from map_connection_jumps j\n                   where j.connection_id = c.id) as \"jumps_count!\",\n                  coalesce((select sum(j.mass) from map_connection_jumps j\n                            where j.connection_id = c.id), 0)::bigint as \"jumps_mass_sum!\",\n                  c.preserve_mass as \"preserve_mass!\", c.time_status_updated_at,\n                  c.created_at as \"created_at!\", c.updated_at as \"updated_at!\",\n                  fs.wormhole_class_id as \"from_class?\", ts.wormhole_class_id as \"to_class?\"\n           from tab_connections c\n           join map_solar_systems fm on fm.id = c.from_system\n           left join solar_systems fs on fs.id = fm.solar_system_id\n           join map_solar_systems tm on tm.id = c.to_system\n           left join solar_systems ts on ts.id = tm.solar_system_id\n           where c.map_id = $1 and ($2::bigint is null or c.id = $2)\n           order by c.id",
+  "query": "select id as \"id!\", from_system as \"from_system!\", to_system as \"to_system!\",\n                  type as \"kind!\", mass_status, time_status, size,\n                  preserve_mass as \"preserve_mass!\", created_at as \"created_at?\",\n                  time_status_updated_at, created_by\n           from tab_connections where map_id = $1 and id = any($2)\n           order by id",
   "describe": {
     "columns": [
       {
@@ -16,17 +16,6 @@
       },
       {
         "ordinal": 1,
-        "name": "map_id!",
-        "type_info": "Int8",
-        "origin": {
-          "Table": {
-            "table": "tab_connections",
-            "name": "map_id"
-          }
-        }
-      },
-      {
-        "ordinal": 2,
         "name": "from_system!",
         "type_info": "Int8",
         "origin": {
@@ -37,7 +26,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 2,
         "name": "to_system!",
         "type_info": "Int8",
         "origin": {
@@ -48,7 +37,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 3,
         "name": "kind!",
         "type_info": {
           "Custom": {
@@ -69,7 +58,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "mass_status",
         "type_info": {
           "Custom": {
@@ -91,7 +80,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "time_status",
         "type_info": {
           "Custom": {
@@ -114,7 +103,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "size",
         "type_info": {
           "Custom": {
@@ -137,19 +126,7 @@
         }
       },
       {
-        "ordinal": 8,
-        "name": "jumps_count!",
-        "type_info": "Int8",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 9,
-        "name": "jumps_mass_sum!",
-        "type_info": "Int8",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 10,
+        "ordinal": 7,
         "name": "preserve_mass!",
         "type_info": "Bool",
         "origin": {
@@ -160,7 +137,18 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 8,
+        "name": "created_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tab_connections",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "time_status_updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -171,46 +159,13 @@
         }
       },
       {
-        "ordinal": 12,
-        "name": "created_at!",
-        "type_info": "Timestamptz",
+        "ordinal": 10,
+        "name": "created_by",
+        "type_info": "Int8",
         "origin": {
           "Table": {
             "table": "tab_connections",
-            "name": "created_at"
-          }
-        }
-      },
-      {
-        "ordinal": 13,
-        "name": "updated_at!",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "tab_connections",
-            "name": "updated_at"
-          }
-        }
-      },
-      {
-        "ordinal": 14,
-        "name": "from_class?",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "solar_systems",
-            "name": "wormhole_class_id"
-          }
-        }
-      },
-      {
-        "ordinal": 15,
-        "name": "to_class?",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "solar_systems",
-            "name": "wormhole_class_id"
+            "name": "created_by"
           }
         }
       }
@@ -218,7 +173,7 @@
     "parameters": {
       "Left": [
         "Int8",
-        "Int8"
+        "Int8Array"
       ]
     },
     "nullable": [
@@ -230,15 +185,10 @@
       true,
       true,
       true,
-      null,
-      null,
-      true,
-      true,
-      true,
       true,
       true,
       true
     ]
   },
-  "hash": "09c1a5a9fdc800918b0c96892717d25e1bffecad5676fc063c22251295bdebe2"
+  "hash": "c9bac0e4c3560daad9041536cae4f89af407f8e30e04b287a8174cf71fde4500"
 }

@@ -4,7 +4,7 @@ use crate::common;
 
 use common::catalog::seed_catalog;
 use common::map::place;
-use common::{SYS_A, SYS_B, world};
+use common::{SYS_A, SYS_B, member_with_role, world};
 use sqlx::PgPool;
 use wormholesystems::maps::connection::{AddConnection, add_connection};
 use wormholesystems::maps::map::{GetMap, get_map};
@@ -15,7 +15,7 @@ use wormholesystems::maps::signatures::{
 };
 use wormholesystems::maps::solar_system::{RemoveSystem, remove_system};
 use wormholesystems::maps::{
-    Actor, ConnectionType, MapError, MapSystemView, SignatureGroup, WormholeSize,
+    Actor, ConnectionType, MapError, MapSystemView, Role, SignatureGroup, TimeStatus, WormholeSize,
 };
 
 async fn sig_by_id(pool: &PgPool, actor: Actor, map_id: i64, sid: &str) -> Option<Signature> {
@@ -863,4 +863,108 @@ async fn the_paste_time_comes_back_with_a_removed_system() {
     undo(&pool, w.owner, w.map_id).await;
 
     assert_eq!(pasted_at(&pool, w.owner, w.map_id, placement).await, pasted);
+}
+
+/// The characters named on a signature, as ids: who scanned it and who last changed it.
+async fn authors(pool: &PgPool, map_id: i64, sid: &str) -> (Option<i64>, Option<i64>) {
+    sqlx::query_as(
+        "select created_by, updated_by from tab_signatures where map_id = $1 and signature_id = $2",
+    )
+    .bind(map_id)
+    .bind(sid)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// A signature names who scanned it and who last changed it. A paste that only confirms a
+/// row is still there is no edit of it, a change to the hole's state is, and putting a
+/// removed row back keeps its scanner.
+#[tokio::test]
+async fn a_signature_names_who_scanned_it_and_who_changed_it_last() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    seed_catalog(&pool).await;
+    place(&pool, w.owner, w.map_id, SYS_A).await;
+    let other = member_with_role(&pool, w.owner, w.map_id, 1002, 2002, Role::Member).await;
+    let pasted = |name: &str| PasteSignatures {
+        map_id: w.map_id,
+        solar_system_id: SYS_A,
+        signatures: vec![
+            PastedSignature {
+                signature_id: "WHX-001".into(),
+                group: Some(SignatureGroup::Wormhole),
+                signature_type_id: None,
+                name: Some("Unstable Wormhole".into()),
+            },
+            PastedSignature {
+                signature_id: "DAT-001".into(),
+                group: Some(SignatureGroup::Data),
+                signature_type_id: None,
+                name: Some(name.into()),
+            },
+        ],
+    };
+
+    paste_signatures(&pool, w.owner, pasted("Central Guristas Survey Site"))
+        .await
+        .unwrap();
+    assert_eq!(
+        authors(&pool, w.map_id, "WHX-001").await,
+        (Some(1001), Some(1001))
+    );
+    let listed = sig_by_id(&pool, w.owner, w.map_id, "WHX-001")
+        .await
+        .unwrap();
+    assert!(listed.created_by.is_some(), "by name, for the panel");
+    assert_eq!(listed.created_by, listed.updated_by);
+
+    // The other pilot pastes the same scan with one name changed: that row is theirs now,
+    // the untouched one is not.
+    paste_signatures(&pool, other, pasted("Central Guristas Command Center"))
+        .await
+        .unwrap();
+    assert_eq!(
+        authors(&pool, w.map_id, "DAT-001").await,
+        (Some(1001), Some(1002))
+    );
+    assert_eq!(
+        authors(&pool, w.map_id, "WHX-001").await,
+        (Some(1001), Some(1001))
+    );
+
+    // Marking the hole end of life is a change to the signature too.
+    let hole = sig_by_id(&pool, w.owner, w.map_id, "WHX-001")
+        .await
+        .unwrap();
+    update_signature(
+        &pool,
+        other,
+        UpdateSignature {
+            map_id: w.map_id,
+            signature_pk: hole.id,
+            time_status: Some(Some(TimeStatus::Eol)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        authors(&pool, w.map_id, "WHX-001").await,
+        (Some(1001), Some(1002))
+    );
+
+    // Removed by the other pilot and put back by them: still scanned by the first.
+    remove_signature(
+        &pool,
+        other,
+        RemoveSignature {
+            map_id: w.map_id,
+            signature_pk: hole.id,
+        },
+    )
+    .await
+    .unwrap();
+    undo(&pool, other, w.map_id).await;
+    assert_eq!(authors(&pool, w.map_id, "WHX-001").await.0, Some(1001));
 }

@@ -60,6 +60,12 @@ pub struct Signature {
     pub connection_id: Option<i64>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// The character who scanned it, by name. `None` for one from before that was kept,
+    /// and for a reader who is not shown pilots.
+    pub created_by: Option<String>,
+    /// The character who last changed it or its hole; `None` as above, and when the hole
+    /// last changed on its own.
+    pub updated_by: Option<String>,
 }
 
 /// Only this group may carry life-cycle state (`size`/`mass`/`time`) and a connection link.

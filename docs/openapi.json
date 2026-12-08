@@ -8896,6 +8896,13 @@
             "type": "string",
             "format": "date-time"
           },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The character who drew it, by name. `None` for one from before that was kept, for\none drawn by nobody (EVE Scout, a stargate route), and for a reader who is not shown\npilots."
+          },
           "from_system": {
             "type": "integer",
             "format": "int64"
@@ -8978,6 +8985,13 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "updated_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The character who last changed it or its hole; `None` as above, and when the hole\nlast changed on its own."
           }
         }
       },
@@ -12055,6 +12069,13 @@
             "type": "string",
             "format": "date-time"
           },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The character who scanned it, by name. `None` for one from before that was kept,\nand for a reader who is not shown pilots."
+          },
           "group": {
             "$ref": "#/components/schemas/SignatureGroup"
           },
@@ -12130,6 +12151,13 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "updated_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The character who last changed it or its hole; `None` as above, and when the hole\nlast changed on its own."
           }
         }
       },

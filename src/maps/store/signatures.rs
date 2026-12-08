@@ -36,6 +36,10 @@ pub struct SignatureRow {
     pub created_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub time_status_updated_at: Option<DateTime<Utc>>,
+    /// Who scanned it, so putting it back does not make whoever undid something its
+    /// author.
+    #[serde(default)]
+    pub created_by: Option<i64>,
 }
 
 /// A signature that is not on the map yet.
@@ -69,7 +73,9 @@ pub(crate) async fn fetch(tx: &mut Tx<'_>, map_id: i64, signature_pk: i64) -> Re
                   signature_id as "signature_id!", "group" as "group!",
                   signature_type_id, name, size, mass_status, time_status,
                   time_status_updated_at, connection_id,
-                  created_at as "created_at!", updated_at as "updated_at!"
+                  created_at as "created_at!", updated_at as "updated_at!",
+                  (select name from characters where id = created_by) as created_by,
+                  (select name from characters where id = updated_by) as updated_by
            from tab_signatures where id = $1 and map_id = $2"#,
         signature_pk,
         map_id,
@@ -156,7 +162,7 @@ pub(crate) async fn snapshot(
         r#"select id as "id!", solar_system_id as "solar_system_id!",
                   signature_id as "signature_id!", "group" as "group!",
                   signature_type_id, name, size, mass_status, time_status, connection_id,
-                  created_at as "created_at?", time_status_updated_at
+                  created_at as "created_at?", time_status_updated_at, created_by
            from tab_signatures where map_id = $1 and id = any($2)"#,
         map_id,
         ids,
@@ -196,7 +202,7 @@ pub(crate) async fn snapshot_around(
         r#"select id as "id!", solar_system_id as "solar_system_id!",
                   signature_id as "signature_id!", "group" as "group!",
                   signature_type_id, name, size, mass_status, time_status, connection_id,
-                  created_at as "created_at?", time_status_updated_at
+                  created_at as "created_at?", time_status_updated_at, created_by
            from tab_signatures
            where map_id = $1
              and (solar_system_id = any($2) or connection_id = any($3))"#,
@@ -216,9 +222,9 @@ pub(crate) async fn reinsert(tx: &mut Tx<'_>, map_id: i64, row: &SignatureRow) -
     let inserted = sqlx::query_scalar!(
         r#"insert into signatures
                (id, map_id, solar_system_id, signature_id, "group", signature_type_id,
-                name, created_at)
+                name, created_at, created_by)
            overriding system value
-           values ($1, map_root($2), $3, $4, $5, $6, $7, coalesce($8, now()))
+           values ($1, map_root($2), $3, $4, $5, $6, $7, coalesce($8, now()), $9)
            on conflict (id) do nothing
            returning id"#,
         row.id,
@@ -229,6 +235,7 @@ pub(crate) async fn reinsert(tx: &mut Tx<'_>, map_id: i64, row: &SignatureRow) -
         row.signature_type_id,
         row.name.as_deref(),
         row.created_at,
+        row.created_by,
     )
     .fetch_optional(&mut **tx)
     .await?
@@ -255,9 +262,9 @@ pub(crate) async fn reinsert_overwriting(
     sqlx::query!(
         r#"insert into signatures
                (id, map_id, solar_system_id, signature_id, "group", signature_type_id,
-                name, created_at)
+                name, created_at, created_by)
            overriding system value
-           values ($1, map_root($2), $3, $4, $5, $6, $7, coalesce($8, now()))
+           values ($1, map_root($2), $3, $4, $5, $6, $7, coalesce($8, now()), $9)
            on conflict (id) do update set
                "group" = excluded."group",
                signature_type_id = excluded.signature_type_id,
@@ -270,6 +277,7 @@ pub(crate) async fn reinsert_overwriting(
         row.signature_type_id,
         row.name.as_deref(),
         row.created_at,
+        row.created_by,
     )
     .execute(&mut **tx)
     .await?;

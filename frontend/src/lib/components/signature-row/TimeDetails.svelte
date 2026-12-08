@@ -76,10 +76,10 @@
 	</Tooltip.Trigger>
 	<Tooltip.Content>
 		<div class="grid grid-cols-[auto_auto] gap-x-2 gap-y-0.5 text-xs">
-			<span class="font-semibold">Created at</span>
-			<span>{utcShort(baseDate)}</span>
-			<span class="font-semibold">Last modified at</span>
-			<span>{utcShort(sig.updated_at)}</span>
+			<span class="font-semibold">Created</span>
+			<span>{utcShort(baseDate)}{sig.created_by ? ` · ${sig.created_by}` : ''}</span>
+			<span class="font-semibold">Edited</span>
+			<span>{utcShort(sig.updated_at)}{sig.updated_by ? ` · ${sig.updated_by}` : ''}</span>
 			{#if lifetime && lifetime !== 'stable'}
 				<span class="font-semibold">{LIFETIME_LABELS[lifetime]}</span>
 				<span>

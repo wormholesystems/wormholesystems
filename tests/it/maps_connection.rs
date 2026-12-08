@@ -735,9 +735,11 @@ async fn swept_rows(pool: &PgPool, map_id: i64) -> Vec<serde_json::Value> {
     for sql in [
         "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' order by t.id), '[]')
          from map_solar_systems t where map_id = $1",
-        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'wormhole_id' order by t.id), '[]')
+        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'updated_by' - 'wormhole_id'
+                    order by t.id), '[]')
          from tab_connections t where map_id = $1",
-        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'wormhole_id' order by t.id), '[]')
+        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'updated_by' - 'wormhole_id'
+                    order by t.id), '[]')
          from tab_signatures t where map_id = $1",
         "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' order by t.id), '[]')
          from map_connection_jumps t where map_id = $1",
@@ -853,4 +855,56 @@ async fn an_edge_that_becomes_a_stargate_lets_go_of_its_hole() {
     .await
     .unwrap();
     assert_eq!(holes().await, 0);
+}
+
+/// A connection names who drew it and who changed it last, the state of its hole included,
+/// and one that is put back keeps whoever drew it.
+#[tokio::test]
+async fn a_connection_names_who_drew_it_and_who_changed_it_last() {
+    use wormholesystems::maps::history::{MapIdBody, undo};
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    let other = member_with_role(&pool, w.owner, w.map_id, 1002, 2002, Role::Member).await;
+    let a = place(&pool, w.owner, w.map_id, SYS_A).await;
+    let b = place(&pool, w.owner, w.map_id, SYS_B).await;
+    let authors = async |id: i64| -> (Option<i64>, Option<i64>) {
+        sqlx::query_as("select created_by, updated_by from tab_connections where id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+
+    let conn = connect(&pool, w.owner, w.map_id, a, b).await;
+    assert_eq!(authors(conn.id).await, (Some(1001), Some(1001)));
+    assert!(conn.created_by.is_some(), "by name, for the map");
+
+    set_connection_status(
+        &pool,
+        other,
+        SetConnectionStatus {
+            map_id: w.map_id,
+            connection_id: conn.id,
+            mass_status: Some(Some(MassStatus::Critical)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(authors(conn.id).await, (Some(1001), Some(1002)));
+
+    remove_connection(
+        &pool,
+        other,
+        RemoveConnection {
+            map_id: w.map_id,
+            connection_id: conn.id,
+        },
+    )
+    .await
+    .unwrap();
+    undo(&pool, other, MapIdBody { map_id: w.map_id })
+        .await
+        .unwrap();
+    assert_eq!(authors(conn.id).await.0, Some(1001));
 }

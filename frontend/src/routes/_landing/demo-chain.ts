@@ -114,6 +114,8 @@ function connection(id: number, from: number, to: number, fields: Partial<MapCon
 		lifetime_hours: 24,
 		created_at: hoursAgo(4),
 		updated_at: hoursAgo(1),
+		created_by: null,
+		updated_by: null,
 		...fields,
 	} satisfies MapConnection;
 }
@@ -141,6 +143,8 @@ export function demoSignature(fields: Partial<Signature> & Pick<Signature, 'sign
 		time_status_updated_at: null,
 		created_at: hoursAgo(0),
 		updated_at: hoursAgo(0),
+		created_by: null,
+		updated_by: null,
 		...fields,
 	} satisfies Signature;
 }

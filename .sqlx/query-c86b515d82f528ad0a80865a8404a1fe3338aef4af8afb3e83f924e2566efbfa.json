@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select ss.id as \"solar_system_id!\", ss.name as \"name!\", r.name as \"region!\",\n                  ss.security_status as \"security!\", ss.region_id, ss.constellation_id,\n                  ss.wormhole_class_id, ws.effect_name,\n                  sov.kind as \"sov_kind?\", sov.entity_id as \"sov_id?\",\n                  sov.name as \"sov_name?\", sov.ticker as \"sov_ticker?\"\n           from solar_systems ss\n           join regions r on r.id = ss.region_id\n           left join wormhole_systems ws on ws.solar_system_id = ss.id\n           left join system_sovereignty_resolved sov on sov.solar_system_id = ss.id\n           where ss.name ilike $1 and ss.id <> all($2)\n           order by (ss.name ilike $3) desc, length(ss.name), ss.name\n           limit 10",
+  "query": "select ss.id as \"solar_system_id!\", ss.name as \"name!\", r.name as \"region!\",\n                  ss.security_status as \"security!\", ss.region_id, ss.constellation_id,\n                  ss.wormhole_class_id, ws.effect_name,\n                  sov.kind as \"sov_kind?\", sov.entity_id as \"sov_id?\",\n                  sov.name as \"sov_name?\", sov.ticker as \"sov_ticker?\",\n                  d.occupying_group as \"occupying_group?\", d.notes as \"notes?\"\n           from solar_systems ss\n           join regions r on r.id = ss.region_id\n           left join wormhole_systems ws on ws.solar_system_id = ss.id\n           left join system_sovereignty_resolved sov on sov.solar_system_id = ss.id\n           left join map_systems d\n             on d.map_id = map_root($4) and d.solar_system_id = ss.id\n           where (ss.name ilike $1 or d.occupying_group ilike $1 or ($5 and d.notes ilike $1))\n             and ss.id <> all($2)\n             and not exists (select 1 from map_solar_systems p\n                             where p.map_id = $4 and p.solar_system_id = ss.id)\n           order by (ss.name ilike $3) desc, (ss.name ilike $1) desc, length(ss.name), ss.name\n           limit 10",
   "describe": {
     "columns": [
       {
@@ -134,13 +134,37 @@
             "name": "ticker"
           }
         }
+      },
+      {
+        "ordinal": 12,
+        "name": "occupying_group?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "map_systems",
+            "name": "occupying_group"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "notes?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "map_systems",
+            "name": "notes"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Text",
         "Int8Array",
-        "Text"
+        "Text",
+        "Int8",
+        "Bool"
       ]
     },
     "nullable": [
@@ -155,8 +179,10 @@
       true,
       true,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "bc0d8dbf08f1c96bb02d34c343e5faa5ae0ebc9dff62ac8d8426769ce1a620f3"
+  "hash": "c86b515d82f528ad0a80865a8404a1fe3338aef4af8afb3e83f924e2566efbfa"
 }

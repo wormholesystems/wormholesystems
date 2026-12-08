@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into signatures\n               (id, map_id, solar_system_id, signature_id, \"group\", signature_type_id, name,\n                wormhole_id, created_at, updated_at, created_by, updated_by)\n           overriding system value\n           select r.id, r.map_id, r.solar_system_id, r.signature_id, r.\"group\",\n                  r.signature_type_id, r.name,\n                  case when exists (\n                           select 1 from signatures o\n                           where o.wormhole_id = r.wormhole_id\n                             and o.solar_system_id = r.solar_system_id)\n                       then null else r.wormhole_id end,\n                  r.created_at, r.updated_at, r.created_by, r.updated_by\n           from removed_signatures r\n           where r.map_id = map_root($1) and r.solar_system_id = any($2)\n             and ($3::text[] is null or r.signature_id = any($3))\n             and not exists (\n                 select 1 from signatures s\n                 where s.map_id = r.map_id and s.solar_system_id = r.solar_system_id\n                   and s.signature_id = r.signature_id\n             )\n           returning id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "signatures",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7100d4fa5ce9f6fe44e0da0ad2179cb1332e57d78474456a0e1fd86b5abda4c8"
+}

@@ -56,6 +56,13 @@ pub struct MapConnection {
     pub jumps_mass_sum: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// The character who drew it, by name. `None` for one from before that was kept, for
+    /// one drawn by nobody (EVE Scout, a stargate route), and for a reader who is not shown
+    /// pilots.
+    pub created_by: Option<String>,
+    /// The character who last changed it or its hole; `None` as above, and when the hole
+    /// last changed on its own.
+    pub updated_by: Option<String>,
 }
 
 /// A map's connections with their jump aggregates, oldest first; `connection_id` narrows
@@ -78,6 +85,8 @@ pub(super) async fn connections_with_stats(
                             where j.connection_id = c.id), 0)::bigint as "jumps_mass_sum!",
                   c.preserve_mass as "preserve_mass!", c.time_status_updated_at,
                   c.created_at as "created_at!", c.updated_at as "updated_at!",
+                  (select name from characters where id = c.created_by) as created_by,
+                  (select name from characters where id = c.updated_by) as updated_by,
                   fs.wormhole_class_id as "from_class?", ts.wormhole_class_id as "to_class?"
            from tab_connections c
            join map_solar_systems fm on fm.id = c.from_system
@@ -110,6 +119,8 @@ pub(super) async fn connections_with_stats(
             jumps_mass_sum: r.jumps_mass_sum,
             created_at: r.created_at,
             updated_at: r.updated_at,
+            created_by: r.created_by,
+            updated_by: r.updated_by,
         })
         .collect())
 }

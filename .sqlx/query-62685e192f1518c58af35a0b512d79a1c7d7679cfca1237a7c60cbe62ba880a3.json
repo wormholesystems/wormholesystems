@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select set_config('ws.character_id', $1, true)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "set_config",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "62685e192f1518c58af35a0b512d79a1c7d7679cfca1237a7c60cbe62ba880a3"
+}
