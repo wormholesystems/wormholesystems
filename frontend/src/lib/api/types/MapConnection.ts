@@ -27,4 +27,15 @@ lifetime_hours: number | null,
 /**
  * Full jump-log aggregates (the log itself is fetched separately, capped at 10).
  */
-jumps_count: number, jumps_mass_sum: number, created_at: string, updated_at: string, };
+jumps_count: number, jumps_mass_sum: number, created_at: string, updated_at: string, 
+/**
+ * The character who drew it, by name. `None` for one from before that was kept, for
+ * one drawn by nobody (EVE Scout, a stargate route), and for a reader who is not shown
+ * pilots.
+ */
+created_by: string | null, 
+/**
+ * The character who last changed it or its hole; `None` as above, and when the hole
+ * last changed on its own.
+ */
+updated_by: string | null, };

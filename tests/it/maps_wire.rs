@@ -218,6 +218,8 @@ fn map_view_round_trips() {
             jumps_mass_sum: 0,
             created_at: ts(),
             updated_at: ts(),
+            created_by: None,
+            updated_by: None,
         }],
         root_id: 1,
         tabs: vec![

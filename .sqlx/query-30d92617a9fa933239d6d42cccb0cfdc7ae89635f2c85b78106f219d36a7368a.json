@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id as \"id!\", solar_system_id as \"solar_system_id!\",\n                  signature_id as \"signature_id!\", \"group\" as \"group!\",\n                  signature_type_id, name, size, mass_status, time_status, connection_id,\n                  created_at as \"created_at?\", time_status_updated_at\n           from tab_signatures\n           where map_id = $1\n             and (solar_system_id = any($2) or connection_id = any($3))",
+  "query": "select id as \"id!\", solar_system_id as \"solar_system_id!\",\n                  signature_id as \"signature_id!\", \"group\" as \"group!\",\n                  signature_type_id, name, size, mass_status, time_status, connection_id,\n                  created_at as \"created_at?\", time_status_updated_at, created_by\n           from tab_signatures where map_id = $1 and id = any($2)",
   "describe": {
     "columns": [
       {
@@ -186,12 +186,22 @@
             "name": "time_status_updated_at"
           }
         }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_by",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "created_by"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Int8",
-        "Int8Array",
         "Int8Array"
       ]
     },
@@ -207,8 +217,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "6337d0ddb8f56b215c3c737f26201df73fe2c55305c9661dfbd0e71a2b4d12d2"
+  "hash": "30d92617a9fa933239d6d42cccb0cfdc7ae89635f2c85b78106f219d36a7368a"
 }

@@ -59,7 +59,7 @@ pub async fn search_map(
     let mut hits = placed_hits(pool, map_id, role, q, &contains, &prefix).await?;
     // Then systems that are not on the map yet, so the palette doubles as "add".
     let placed_ids: Vec<i64> = hits.iter().map(|h| h.system.id).collect();
-    hits.extend(off_map_hits(pool, &placed_ids, &contains, &prefix).await?);
+    hits.extend(off_map_hits(pool, map_id, role, q, &placed_ids, &contains, &prefix).await?);
     hits.extend(threat_hits(pool, map_id, q, &contains, &prefix).await?);
     // Stable, so within a tier the queries' own ordering (prefix first, then name; threat
     // organisations by rank and kills) is what the client renders.
@@ -166,9 +166,14 @@ async fn placed_hits(
         .collect())
 }
 
-/// Systems named like the query that are not on the map, for the palette to offer.
+/// Systems that are not on the map, for the palette to offer: those named like the query,
+/// and those the map still holds intel on that matches. Intel outlasts the node, so the
+/// hole a group lives in is found by the group's name after the chain to it is gone.
 async fn off_map_hits(
     pool: &PgPool,
+    map_id: i64,
+    role: Role,
+    q: &str,
     placed_ids: &[i64],
     contains: &str,
     prefix: &str,
@@ -178,17 +183,26 @@ async fn off_map_hits(
                   ss.security_status as "security!", ss.region_id, ss.constellation_id,
                   ss.wormhole_class_id, ws.effect_name,
                   sov.kind as "sov_kind?", sov.entity_id as "sov_id?",
-                  sov.name as "sov_name?", sov.ticker as "sov_ticker?"
+                  sov.name as "sov_name?", sov.ticker as "sov_ticker?",
+                  d.occupying_group as "occupying_group?", d.notes as "notes?"
            from solar_systems ss
            join regions r on r.id = ss.region_id
            left join wormhole_systems ws on ws.solar_system_id = ss.id
            left join system_sovereignty_resolved sov on sov.solar_system_id = ss.id
-           where ss.name ilike $1 and ss.id <> all($2)
-           order by (ss.name ilike $3) desc, length(ss.name), ss.name
+           left join map_systems d
+             on d.map_id = map_root($4) and d.solar_system_id = ss.id
+           where (ss.name ilike $1 or d.occupying_group ilike $1 or ($5 and d.notes ilike $1))
+             and ss.id <> all($2)
+             and not exists (select 1 from map_solar_systems p
+                             where p.map_id = $4 and p.solar_system_id = ss.id)
+           order by (ss.name ilike $3) desc, (ss.name ilike $1) desc, length(ss.name), ss.name
            limit 10"#,
         contains,
         placed_ids,
         prefix,
+        map_id,
+        // Notes are member-gated everywhere else, so they must not leak through search.
+        role >= Role::Member,
     )
     .fetch_all(pool)
     .await?;
@@ -200,32 +214,50 @@ async fn off_map_hits(
             .collect::<Vec<_>>(),
     )
     .await?;
+    let lower = q.to_lowercase();
     Ok(off_map
         .into_iter()
-        .map(|r| MapSearchHit {
-            system: SystemSearchResult {
-                statics: off_statics.remove(&r.solar_system_id).unwrap_or_default(),
-                id: r.solar_system_id,
-                name: r.name,
-                security: r.security,
-                region: r.region,
-                region_id: r.region_id,
-                constellation_id: r.constellation_id,
-                wormhole_class_id: r.wormhole_class_id,
-                effect_name: r.effect_name,
-                sovereignty: sovereignty_of(
-                    r.sov_kind.as_deref(),
-                    r.sov_id,
-                    r.sov_name,
-                    r.sov_ticker,
-                ),
-            },
-            map_solar_system_id: None,
-            alias: None,
-            occupying_group: None,
-            note_excerpt: None,
-            threat: None,
-            matched: "name".into(),
+        .map(|r| {
+            let hit = |v: &Option<String>| {
+                v.as_ref()
+                    .is_some_and(|s| s.to_lowercase().contains(&lower))
+            };
+            let matched = if r.name.to_lowercase().contains(&lower) {
+                "name"
+            } else if hit(&r.occupying_group) {
+                "occupier"
+            } else {
+                "notes"
+            };
+            MapSearchHit {
+                system: SystemSearchResult {
+                    statics: off_statics.remove(&r.solar_system_id).unwrap_or_default(),
+                    id: r.solar_system_id,
+                    name: r.name,
+                    security: r.security,
+                    region: r.region,
+                    region_id: r.region_id,
+                    constellation_id: r.constellation_id,
+                    wormhole_class_id: r.wormhole_class_id,
+                    effect_name: r.effect_name,
+                    sovereignty: sovereignty_of(
+                        r.sov_kind.as_deref(),
+                        r.sov_id,
+                        r.sov_name,
+                        r.sov_ticker,
+                    ),
+                },
+                map_solar_system_id: None,
+                alias: None,
+                occupying_group: r.occupying_group,
+                note_excerpt: if matched == "notes" {
+                    r.notes.map(|n| excerpt(&n, q))
+                } else {
+                    None
+                },
+                threat: None,
+                matched: matched.into(),
+            }
         })
         .collect())
 }

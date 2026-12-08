@@ -21,7 +21,8 @@ const SYS_E: i64 = 30000147;
 
 /// Every table a map command writes, as JSON in id order, less what an undo may change:
 ///
-/// - `updated_at` says when a row was last touched, and an undo touches it.
+/// - `updated_at` says when a row was last touched, and an undo touches it. `updated_by`
+///   says who did, likewise.
 /// - `time_status_updated_at`, for the edits only (`$2`): the stamp trigger marks a lifetime
 ///   change as made now, undo included, and the edit commands carry no old stamp to put
 ///   back. A removal does, so there it is compared.
@@ -36,14 +37,14 @@ const TABLES: [(&str, &str); 7] = [
     ),
     (
         "map_connections",
-        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'wormhole_id'
+        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'updated_by' - 'wormhole_id'
                     - case when $2 then 'time_status_updated_at' else '' end
                     order by t.id), '[]')
          from tab_connections t where map_id = $1",
     ),
     (
         "signatures",
-        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'wormhole_id'
+        "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'updated_by' - 'wormhole_id'
                     - case when $2 then 'time_status_updated_at' else '' end
                     order by t.id), '[]')
          from tab_signatures t where map_id = $1",

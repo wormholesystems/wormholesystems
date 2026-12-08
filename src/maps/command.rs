@@ -504,6 +504,15 @@ impl MapTx {
             }
             EventActor::System => None,
         };
+        // Named for the triggers that stamp who wrote a row; gone with the transaction.
+        if let EventActor::Character(character) = actor {
+            sqlx::query!(
+                "select set_config('ws.character_id', $1, true)",
+                character.character_id.to_string(),
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+        }
         let mut map_tx = Self::adopt(tx, map_id, actor);
         map_tx.role = found;
         Ok(map_tx)

@@ -25,4 +25,14 @@ time_status_updated_at: string | null,
  * The connection this tab draws for the hole this signature is one end of, if any.
  * Only `wormhole` sigs.
  */
-connection_id: number | null, created_at: string, updated_at: string, };
+connection_id: number | null, created_at: string, updated_at: string, 
+/**
+ * The character who scanned it, by name. `None` for one from before that was kept,
+ * and for a reader who is not shown pilots.
+ */
+created_by: string | null, 
+/**
+ * The character who last changed it or its hole; `None` as above, and when the hole
+ * last changed on its own.
+ */
+updated_by: string | null, };

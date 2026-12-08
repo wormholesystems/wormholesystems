@@ -243,10 +243,12 @@ async fn restore_nodes(
 async fn restore_connections(tx: &mut Tx<'_>, map_id: i64, reach: &[i64]) -> Result<Vec<i64>> {
     Ok(sqlx::query_scalar!(
         "insert into map_connections
-             (id, map_id, from_system, to_system, type, wormhole_id, created_at)
+             (id, map_id, from_system, to_system, type, wormhole_id, created_at,
+              created_by, updated_by)
          overriding system value
          select distinct on (coalesce(r.wormhole_id, -r.id))
-                r.id, r.map_id, f.id, t.id, r.type, r.wormhole_id, r.created_at
+                r.id, r.map_id, f.id, t.id, r.type, r.wormhole_id, r.created_at,
+                r.created_by, r.updated_by
          from removed_connections r
          join map_solar_systems f
            on f.map_id = r.map_id and f.solar_system_id = r.from_solar_system_id
@@ -282,7 +284,7 @@ async fn restore_signatures(
     Ok(sqlx::query_scalar!(
         r#"insert into signatures
                (id, map_id, solar_system_id, signature_id, "group", signature_type_id, name,
-                wormhole_id, created_at, updated_at)
+                wormhole_id, created_at, updated_at, created_by, updated_by)
            overriding system value
            select r.id, r.map_id, r.solar_system_id, r.signature_id, r."group",
                   r.signature_type_id, r.name,
@@ -291,7 +293,7 @@ async fn restore_signatures(
                            where o.wormhole_id = r.wormhole_id
                              and o.solar_system_id = r.solar_system_id)
                        then null else r.wormhole_id end,
-                  r.created_at, r.updated_at
+                  r.created_at, r.updated_at, r.created_by, r.updated_by
            from removed_signatures r
            where r.map_id = map_root($1) and r.solar_system_id = any($2)
              and ($3::text[] is null or r.signature_id = any($3))

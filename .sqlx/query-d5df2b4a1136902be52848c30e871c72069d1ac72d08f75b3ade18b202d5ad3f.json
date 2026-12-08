@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "insert into map_connections (id, map_id, from_system, to_system, type, created_at)\n         overriding system value\n         values ($1, $2, $3, $4, $5, coalesce($6, now()))\n         on conflict (id) do nothing\n         returning id",
+  "query": "insert into map_connections\n             (id, map_id, from_system, to_system, type, created_at, created_by)\n         overriding system value\n         values ($1, $2, $3, $4, $5, coalesce($6, now()), $7)\n         on conflict (id) do nothing\n         returning id",
   "describe": {
     "columns": [
       {
@@ -32,12 +32,13 @@
             }
           }
         },
-        "Timestamptz"
+        "Timestamptz",
+        "Int8"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "eb8eaedeb472b9968fd4fc60346e09a718324782ec3a9eb61ccb9ab4824bdacd"
+  "hash": "d5df2b4a1136902be52848c30e871c72069d1ac72d08f75b3ade18b202d5ad3f"
 }

@@ -469,7 +469,9 @@ pub async fn read_signatures(pool: &PgPool, map_id: i64) -> Result<Vec<Signature
                   signature_id as "signature_id!", "group" as "group!",
                   signature_type_id, name, size, mass_status, time_status,
                   time_status_updated_at, connection_id,
-                  created_at as "created_at!", updated_at as "updated_at!"
+                  created_at as "created_at!", updated_at as "updated_at!",
+                  (select name from characters where id = created_by) as created_by,
+                  (select name from characters where id = updated_by) as updated_by
            from tab_signatures where map_id = $1 order by solar_system_id, signature_id"#,
         map_id,
     )
@@ -498,6 +500,8 @@ mod merge_tests {
             connection_id: Some(7),
             created_at: chrono::DateTime::UNIX_EPOCH,
             updated_at: chrono::DateTime::UNIX_EPOCH,
+            created_by: None,
+            updated_by: None,
         }
     }
 

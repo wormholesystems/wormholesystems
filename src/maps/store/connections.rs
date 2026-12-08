@@ -33,6 +33,9 @@ pub struct ConnectionRow {
     pub created_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub time_status_updated_at: Option<DateTime<Utc>>,
+    /// Who drew it, so putting it back does not make whoever undid something its author.
+    #[serde(default)]
+    pub created_by: Option<i64>,
 }
 
 impl ConnectionRow {
@@ -119,7 +122,7 @@ pub(crate) async fn snapshot_many(
         r#"select id as "id!", from_system as "from_system!", to_system as "to_system!",
                   type as "kind!", mass_status, time_status, size,
                   preserve_mass as "preserve_mass!", created_at as "created_at?",
-                  time_status_updated_at
+                  time_status_updated_at, created_by
            from tab_connections where map_id = $1 and id = any($2)
            order by id"#,
         map_id,
@@ -141,7 +144,7 @@ pub(crate) async fn snapshot_touching(
         r#"select id as "id!", from_system as "from_system!", to_system as "to_system!",
                   type as "kind!", mass_status, time_status, size,
                   preserve_mass as "preserve_mass!", created_at as "created_at?",
-                  time_status_updated_at
+                  time_status_updated_at, created_by
            from tab_connections
            where map_id = $1 and (from_system = any($2) or to_system = any($2))"#,
         map_id,
@@ -155,9 +158,10 @@ pub(crate) async fn snapshot_touching(
 /// still line up. A row that is somehow back already is left alone.
 pub(crate) async fn reinsert(tx: &mut Tx<'_>, map_id: i64, row: &ConnectionRow) -> Result<()> {
     let inserted = sqlx::query_scalar!(
-        "insert into map_connections (id, map_id, from_system, to_system, type, created_at)
+        "insert into map_connections
+             (id, map_id, from_system, to_system, type, created_at, created_by)
          overriding system value
-         values ($1, $2, $3, $4, $5, coalesce($6, now()))
+         values ($1, $2, $3, $4, $5, coalesce($6, now()), $7)
          on conflict (id) do nothing
          returning id",
         row.id,
@@ -166,6 +170,7 @@ pub(crate) async fn reinsert(tx: &mut Tx<'_>, map_id: i64, row: &ConnectionRow) 
         row.to_system,
         row.kind,
         row.created_at,
+        row.created_by,
     )
     .fetch_optional(&mut **tx)
     .await?;

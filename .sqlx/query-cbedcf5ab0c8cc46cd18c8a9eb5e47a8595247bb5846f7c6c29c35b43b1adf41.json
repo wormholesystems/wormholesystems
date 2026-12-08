@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id as \"id!\", map_id as \"map_id!\", solar_system_id as \"solar_system_id!\",\n                  signature_id as \"signature_id!\", \"group\" as \"group!\",\n                  signature_type_id, name, size, mass_status, time_status,\n                  time_status_updated_at, connection_id,\n                  created_at as \"created_at!\", updated_at as \"updated_at!\"\n           from tab_signatures where id = $1 and map_id = $2",
+  "query": "select id as \"id!\", solar_system_id as \"solar_system_id!\",\n                  signature_id as \"signature_id!\", \"group\" as \"group!\",\n                  signature_type_id, name, size, mass_status, time_status, connection_id,\n                  created_at as \"created_at?\", time_status_updated_at, created_by\n           from tab_signatures\n           where map_id = $1\n             and (solar_system_id = any($2) or connection_id = any($3))",
   "describe": {
     "columns": [
       {
@@ -16,17 +16,6 @@
       },
       {
         "ordinal": 1,
-        "name": "map_id!",
-        "type_info": "Int8",
-        "origin": {
-          "Table": {
-            "table": "tab_signatures",
-            "name": "map_id"
-          }
-        }
-      },
-      {
-        "ordinal": 2,
         "name": "solar_system_id!",
         "type_info": "Int8",
         "origin": {
@@ -37,7 +26,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 2,
         "name": "signature_id!",
         "type_info": "Text",
         "origin": {
@@ -48,7 +37,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 3,
         "name": "group!",
         "type_info": {
           "Custom": {
@@ -76,7 +65,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "signature_type_id",
         "type_info": "Int8",
         "origin": {
@@ -87,7 +76,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -98,7 +87,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "size",
         "type_info": {
           "Custom": {
@@ -121,7 +110,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "mass_status",
         "type_info": {
           "Custom": {
@@ -143,7 +132,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "time_status",
         "type_info": {
           "Custom": {
@@ -166,18 +155,7 @@
         }
       },
       {
-        "ordinal": 10,
-        "name": "time_status_updated_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "tab_signatures",
-            "name": "time_status_updated_at"
-          }
-        }
-      },
-      {
-        "ordinal": 11,
+        "ordinal": 9,
         "name": "connection_id",
         "type_info": "Int8",
         "origin": {
@@ -188,8 +166,8 @@
         }
       },
       {
-        "ordinal": 12,
-        "name": "created_at!",
+        "ordinal": 10,
+        "name": "created_at?",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -199,13 +177,24 @@
         }
       },
       {
-        "ordinal": 13,
-        "name": "updated_at!",
+        "ordinal": 11,
+        "name": "time_status_updated_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "tab_signatures",
-            "name": "updated_at"
+            "name": "time_status_updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_by",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "created_by"
           }
         }
       }
@@ -213,7 +202,8 @@
     "parameters": {
       "Left": [
         "Int8",
-        "Int8"
+        "Int8Array",
+        "Int8Array"
       ]
     },
     "nullable": [
@@ -229,9 +219,8 @@
       true,
       true,
       true,
-      true,
       true
     ]
   },
-  "hash": "7da81a4dff4691d7064ba313ef22052bd9983db413be3d7aa2a14f7746609d44"
+  "hash": "cbedcf5ab0c8cc46cd18c8a9eb5e47a8595247bb5846f7c6c29c35b43b1adf41"
 }
