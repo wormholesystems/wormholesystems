@@ -10912,6 +10912,14 @@
             "type": "integer",
             "format": "int64"
           },
+          "placed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the system was put on this tab again; `None` when it is not drawn here. What\nwas just put back is worth announcing, what has sat there for days is not."
+          },
           "removed_at": {
             "type": "string",
             "format": "date-time",

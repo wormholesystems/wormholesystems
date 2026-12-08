@@ -9,6 +9,11 @@ export type RemovedOffer = { solar_system_id: number,
  */
 removed_at: string, 
 /**
+ * When the system was put on this tab again; `None` when it is not drawn here. What
+ * was just put back is worth announcing, what has sat there for days is not.
+ */
+placed_at: string | null, 
+/**
  * Systems that would be put back on this tab.
  */
 systems: number, connections: number, signatures: number, };
