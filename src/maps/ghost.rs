@@ -54,7 +54,13 @@ pub(super) fn free_position(placed: &[(f64, f64)], base: (f64, f64)) -> (f64, f6
     loop {
         let x = snap(bx + column * step_x);
         if x > max_x {
-            return (bx, by);
+            return nearest_free(
+                (bx, by),
+                (step_x, step_y),
+                (max_x, max_y),
+                grid.cell_size,
+                crowded,
+            );
         }
         let mut row = 0.0;
         loop {
@@ -69,6 +75,37 @@ pub(super) fn free_position(placed: &[(f64, f64)], base: (f64, f64)) -> (f64, f6
         }
         column += 1.0;
     }
+}
+
+/// The free slot nearest `(bx, by)` in any direction, on the lattice it anchors. For when
+/// there is no room to the right or below, as in a corner of the canvas. The base itself
+/// only when the canvas is full.
+fn nearest_free(
+    (bx, by): (f64, f64),
+    (step_x, step_y): (f64, f64),
+    (max_x, max_y): (f64, f64),
+    cell: f64,
+    crowded: impl Fn(f64, f64) -> bool,
+) -> (f64, f64) {
+    let snap = |v: f64| (v / cell).round() * cell;
+    let mut best = (bx, by);
+    let mut nearest = f64::INFINITY;
+    let mut column = -(bx / step_x).floor();
+    while snap(bx + column * step_x) <= max_x {
+        let x = snap(bx + column * step_x);
+        let mut row = -(by / step_y).floor();
+        while snap(by + row * step_y) <= max_y {
+            let y = snap(by + row * step_y);
+            let away = (x - bx).powi(2) + (y - by).powi(2);
+            if away < nearest && !crowded(x, y) {
+                best = (x, y);
+                nearest = away;
+            }
+            row += 1.0;
+        }
+        column += 1.0;
+    }
+    best
 }
 
 /// Bring the map's ghosts back in line with its scans. A ghost is owed to every wormhole
@@ -1266,6 +1303,16 @@ mod tests {
     }
 
     #[test]
+    fn a_full_corner_gives_the_nearest_slot_not_the_base() {
+        // The bottom right of the canvas, the slot beside taken: nothing right or below.
+        let placed = [(3540.0, 1940.0), (3800.0, 1940.0)];
+        let spot = free_position(&placed, (3540.0, 1940.0));
+        assert_eq!(spot, (3540.0, 1880.0));
+        let placed = [placed[0], placed[1], spot];
+        assert_eq!(free_position(&placed, (3540.0, 1940.0)), (3540.0, 1820.0));
+    }
+
+    #[test]
     fn a_full_column_spills_into_the_next_one() {
         // Everything from the top of column one to the bottom of the world is taken.
         let mut placed = vec![(400.0, 300.0)];
@@ -1278,9 +1325,9 @@ mod tests {
     }
 
     #[test]
-    fn no_room_at_all_falls_back_to_the_base() {
-        // A wall of nodes from the base to the right edge, every row, leaves nowhere to
-        // go: the ghost lands on the base and overlaps rather than leaving the world.
+    fn no_room_to_the_right_goes_left_and_a_full_canvas_falls_back_to_the_base() {
+        // A wall of nodes from the base to the right edge, every row: the nearest free
+        // slot is the one to the left.
         let mut placed = vec![];
         let mut x = 3700.0;
         while x <= 3820.0 {
@@ -1290,6 +1337,17 @@ mod tests {
                 y += 60.0;
             }
             x += 200.0;
+        }
+        assert_eq!(free_position(&placed, (3700.0, 1000.0)), (3500.0, 1000.0));
+        // Every slot taken: on the base, overlapping, rather than leaving the world.
+        let mut x = 0.0;
+        while x <= 3820.0 {
+            let mut y = 0.0;
+            while y <= 1960.0 {
+                placed.push((x, y));
+                y += 20.0;
+            }
+            x += 20.0;
         }
         assert_eq!(free_position(&placed, (3700.0, 1000.0)), (3700.0, 1000.0));
     }

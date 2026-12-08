@@ -68,6 +68,17 @@ describe('freePosition', () => {
 		expect(spot).toEqual({ x: beside.x, y: beside.y + NODE_H + GAP });
 	});
 
+	it('takes the nearest slot when there is nothing right or below', () => {
+		// The bottom right of the canvas, the slot beside taken.
+		const origin = { x: 3540, y: 1940 };
+		const placed = [at(origin.x, origin.y), at(3800, 1940)];
+		const spot = freePosition(placed, origin, grid);
+		expect(spot).toEqual({ x: 3540, y: 1940 - (NODE_H + GAP) });
+		// And the next one does not land on that either.
+		const next = freePosition([...placed, at(spot.x, spot.y)], origin, grid);
+		expect(next).toEqual({ x: 3540, y: 1940 - 2 * (NODE_H + GAP) });
+	});
+
 	it('moves to the next column once the column is full', () => {
 		const origin = { x: 0, y: 0 };
 		// Filled from the top of the world to the bottom, so there is nowhere left to drop to.

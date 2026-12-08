@@ -1,6 +1,9 @@
 <script lang="ts" module>
 	// One toast per removal per page, however often the panel is turned to the system.
 	const announced = new Set<string>();
+	// Only a system that was just put back is announced. One that has sat on the map since
+	// keeps the line over the list, without a toast on every reload.
+	const JUST_PLACED_MS = 5 * 60_000;
 </script>
 
 <script lang="ts">
@@ -33,6 +36,8 @@
 
 	$effect(() => {
 		if (offer === null) return;
+		if (offer.placed_at === null) return;
+		if (Date.now() - Date.parse(offer.placed_at) > JUST_PLACED_MS) return;
 		const id = `${map.rootId}:${offer.solar_system_id}:${offer.removed_at}`;
 		if (announced.has(id)) return;
 		announced.add(id);

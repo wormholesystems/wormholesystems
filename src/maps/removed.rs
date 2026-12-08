@@ -31,6 +31,9 @@ pub struct RemovedOffer {
     pub solar_system_id: i64,
     /// When the newest of it was removed.
     pub removed_at: DateTime<Utc>,
+    /// When the system was put on this tab again; `None` when it is not drawn here. What
+    /// was just put back is worth announcing, what has sat there for days is not.
+    pub placed_at: Option<DateTime<Utc>>,
     /// Systems that would be put back on this tab.
     pub systems: i64,
     pub connections: i64,
@@ -106,15 +109,19 @@ pub async fn removed_offer(
                   (select max(removed_at) from (
                        select removed_at from nodes
                        union all select removed_at from scans
-                   ) newest) as removed_at"#,
+                   ) newest) as removed_at,
+                  (select max(p.created_at) from map_solar_systems p
+                   where p.map_id = $1 and p.solar_system_id = $3) as placed_at"#,
         map_id,
         &reach,
+        solar_system_id,
     )
     .fetch_one(pool)
     .await?;
     Ok(row.removed_at.map(|removed_at| RemovedOffer {
         solar_system_id,
         removed_at,
+        placed_at: row.placed_at,
         systems: row.systems,
         connections: row.connections,
         signatures: row.signatures,

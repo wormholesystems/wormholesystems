@@ -149,7 +149,44 @@ pub(crate) fn free_position(placed: &[(f64, f64)], base: (f64, f64), g: Grid) ->
             }
         }
     }
-    (bx, by)
+    nearest_free(
+        (bx, by),
+        (step_x, step_y),
+        (max_x, max_y),
+        g.cell_size,
+        crowded,
+    )
+}
+
+/// The free slot nearest `(bx, by)` in any direction, on the lattice it anchors. For when
+/// there is no room to the right or below, as in a corner of the canvas. The base itself
+/// only when the canvas is full.
+fn nearest_free(
+    (bx, by): (f64, f64),
+    (step_x, step_y): (f64, f64),
+    (max_x, max_y): (f64, f64),
+    cell: f64,
+    crowded: impl Fn(f64, f64) -> bool,
+) -> (f64, f64) {
+    let snap = |v: f64| (v / cell).round() * cell;
+    let mut best = (bx, by);
+    let mut nearest = f64::INFINITY;
+    let mut column = -(bx / step_x).floor();
+    while snap(bx + column * step_x) <= max_x {
+        let x = snap(bx + column * step_x);
+        let mut row = -(by / step_y).floor();
+        while snap(by + row * step_y) <= max_y {
+            let y = snap(by + row * step_y);
+            let away = (x - bx).powi(2) + (y - by).powi(2);
+            if away < nearest && !crowded(x, y) {
+                best = (x, y);
+                nearest = away;
+            }
+            row += 1.0;
+        }
+        column += 1.0;
+    }
+    best
 }
 
 /// Where every placement on the map sits, ghosts included.
@@ -259,6 +296,20 @@ mod tests {
         // The next sibling goes under the first rather than marching right.
         let spot = free_position(&[(400.0, 300.0), (600.0, 300.0)], (400.0, 300.0), GRID);
         assert_eq!(spot, (600.0, 300.0 + 2.0 * GRID.cell_size + gap));
+    }
+
+    #[test]
+    fn free_position_in_a_full_corner_is_the_nearest_slot_not_the_origin() {
+        // The bottom right of the canvas, the slot beside taken: nothing right or below.
+        let placed = [(3540.0, 1940.0), (3800.0, 1940.0)];
+        let spot = free_position(&placed, (3540.0, 1940.0), GRID);
+        assert_eq!(spot, (3540.0, 1880.0));
+        // And the next one does not land on that either.
+        let placed = [placed[0], placed[1], spot];
+        assert_eq!(
+            free_position(&placed, (3540.0, 1940.0), GRID),
+            (3540.0, 1820.0)
+        );
     }
 
     #[test]
