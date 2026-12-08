@@ -26,7 +26,7 @@ use crate::config::{Config, OverlaySetting};
 use crate::destination::{self, Choice, Route};
 use crate::focus::{self, Focus};
 use crate::fresh::Freshness;
-use crate::home::WayHome;
+use crate::home::Ways;
 use crate::hotkeys::{self, Action, Press, Registry};
 use crate::jump::Grid;
 use crate::overlay;
@@ -125,6 +125,8 @@ pub(crate) struct DesktopApp {
     grid: Grid,
     /// Which systems each system has a stargate to, so gate travel is never mapped.
     stargates: Arc<HashMap<i64, Vec<i64>>>,
+    /// What a nearest search reads: observatories, security, stations by service and owner.
+    atlas: Arc<crate::near::Atlas>,
     /// The website's "suggest an alias" setting for this map.
     suggest_alias: bool,
     watcher: Option<Arc<Mutex<Watcher>>>,
@@ -218,7 +220,6 @@ impl DesktopApp {
 
         let mut hotkeys = Registry::new();
         let refused = hotkeys.apply(&config.hotkeys);
-        let clipboard = arboard::Clipboard::new().ok();
         let open_overlay = config.overlay.open;
 
         let mut this = DesktopApp {
@@ -236,6 +237,7 @@ impl DesktopApp {
             catalog: Arc::default(),
             grid: Grid::default(),
             stargates: Arc::default(),
+            atlas: Arc::default(),
             suggest_alias: false,
             watcher: None,
             characters: Vec::new(),
@@ -256,7 +258,7 @@ impl DesktopApp {
             focus_rx: Some(focus::watch()),
             capture_focus: cx.focus_handle(),
             hotkeys,
-            clipboard,
+            clipboard: arboard::Clipboard::new().ok(),
             overlay: None,
             update: None,
             updater: Updater::Idle,
@@ -478,19 +480,20 @@ impl DesktopApp {
             let maps = client.maps()?;
             let catalog = client.catalog()?;
             let grid = client.grid()?;
-            let stargates = client.stargates()?;
-            anyhow::Ok((me, maps, catalog, grid, stargates))
+            let routing = client.routing()?;
+            anyhow::Ok((me, maps, catalog, grid, routing))
         });
         cx.spawn(async move |this, cx| {
             let result = fetch.await;
             this.update(cx, |this, cx| {
                 this.connecting = false;
                 match result {
-                    Ok((me, maps, catalog, grid, stargates)) => {
+                    Ok((me, maps, catalog, grid, (stargates, atlas))) => {
                         this.note(Level::Done, format!("Signed in as {}", me.name));
                         this.account = Some(me.name);
                         this.grid = grid;
                         this.stargates = Arc::new(stargates);
+                        this.atlas = Arc::new(atlas);
                         this.catalog = Arc::new(catalog);
                         let catalog = Arc::clone(&this.catalog);
                         this.sigs.update(cx, |sigs, cx| {
@@ -1942,45 +1945,58 @@ impl DesktopApp {
         }
     }
 
-    /// What works out the way home for a pilot, from where the chat logs last put them.
-    fn find_home(&self, client: &Client, cx: &App) -> destination::FindHome {
+    /// What works out the ways the search offers, from where the chat logs last put each
+    /// pilot.
+    fn find_home(&self, client: &Client, cx: &App) -> Arc<Ways> {
         let places: HashMap<String, String> = self
             .characters
             .iter()
             .map(|(name, system, _)| (name.clone(), system.clone()))
             .collect();
         let snapshot = self.sigs.read(cx).snapshot.clone();
-        let gates = Arc::clone(&self.stargates);
-        let client = client.clone();
-        Arc::new(
-            move |pilot| match (pilot.and_then(|p| places.get(p)), &snapshot) {
-                (Some(here), Some(snapshot)) => crate::home::find(&client, snapshot, here, &gates),
-                (None, _) => WayHome::Stay("No idea where you are yet.".into()),
-                (_, None) => WayHome::Stay("The map has not been read yet.".into()),
-            },
-        )
+        Arc::new(Ways::new(
+            client.clone(),
+            snapshot,
+            places,
+            Arc::clone(&self.stargates),
+            Arc::clone(&self.atlas),
+        ))
     }
 
     /// Point the autopilot of the character the dialog was on at what was picked.
     fn set_destination(&mut self, choice: Choice, cx: &mut Context<'_, Self>) {
-        let character = choice.pilot.clone();
+        let Choice {
+            target,
+            stops,
+            route,
+            pilot: character,
+        } = choice;
         let Some(client) = self.client() else {
             return;
         };
-        let name = choice.target.name().to_string();
-        let work =
-            cx.background_spawn({
-                let character = character.clone();
-                async move {
-                    client.set_destination(character.as_deref(), choice.target.id(), choice.route)
+        let name = match stops.first() {
+            Some((_, first)) => format!("{} by way of {first}", target.name()),
+            None => target.name().to_string(),
+        };
+        // The stops first, then where it goes: after each hole the route goes on from there.
+        let stops = stops.iter().map(|(id, _)| *id);
+        let ids: Vec<i64> = stops.chain([target.id()]).collect();
+        let work = cx.background_spawn({
+            let character = character.clone();
+            async move {
+                for (index, id) in ids.into_iter().enumerate() {
+                    let route = if index == 0 { route } else { Route::Add };
+                    client.set_destination(character.as_deref(), id, route)?;
                 }
-            });
+                anyhow::Ok(())
+            }
+        });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
                 let who = character.unwrap_or_else(|| "everyone online".into());
                 match result {
-                    Ok(()) if choice.route == Route::Add => {
+                    Ok(()) if route == Route::Add => {
                         this.tell(
                             Tone::Done,
                             format!("Added {name} to the route of {who}"),

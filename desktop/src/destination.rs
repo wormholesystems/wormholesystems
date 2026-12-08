@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, MoveLeft, MoveRight};
 use gpui_kit::prelude::FluentBuilder as _;
 use std::sync::Arc;
 
@@ -19,18 +19,24 @@ use gpui_kit::{
     WindowOptions, div, img, point, px, size, svg,
 };
 
+use crate::api::Routing;
 use crate::api::{Client, PilotHit, StationHit, SystemHit};
-use crate::home::{Entrance, WayHome};
+use crate::home::{Entrance, Mapped, Near, Shortcut, WayHome, Ways};
+use crate::routing::Setting;
 use crate::theme::HEADING;
 use crate::ui::rpx;
 
 const WIDTH: f32 = 620.0;
 /// Room for the longest list: the window is see-through below a shorter one.
-const HEIGHT: f32 = 640.0;
+const HEIGHT: f32 = 920.0;
+/// How much of that the longest list takes without a way spelled out under a row.
+const LIST_HEIGHT: f32 = 720.0;
 /// How many of each kind are listed: what fits without scrolling.
-const SYSTEMS: usize = 5;
+const SYSTEMS: usize = 4;
+const MAPPED: usize = 3;
 const PILOTS: usize = 3;
-const STATIONS: usize = 5;
+const NEAR: usize = 3;
+const STATIONS: usize = 4;
 /// How long typing has to rest before the server is asked.
 const SETTLE: Duration = Duration::from_millis(120);
 
@@ -39,6 +45,10 @@ const SETTLE: Duration = Duration::from_millis(120);
 pub(crate) enum Target {
     System(SystemHit),
     Station(StationHit),
+    /// A system the map draws, found by what the map calls it.
+    Mapped(Mapped),
+    /// One of the nearest places that have what was asked for.
+    Near(Near),
     /// Wherever a pilot the map follows is right now.
     Pilot(PilotHit),
     /// The way home: where the gates end and the chain begins.
@@ -51,6 +61,18 @@ impl Target {
         match self {
             Target::System(system) => system.id,
             Target::Station(station) => station.id,
+            // Where the gates end on the way there; with no way known, the system itself.
+            Target::Mapped(mapped) => mapped
+                .way
+                .as_ref()
+                .map_or(mapped.system.id, |way| way.solar_system_id),
+            // Where the gates end when holes follow; else the station that has it, or
+            // the system.
+            Target::Near(near) => match (&near.way, &near.station) {
+                (Some(way), _) if way.holes > 0 => way.solar_system_id,
+                (_, Some(station)) => station.id,
+                (_, None) => near.system.id,
+            },
             Target::Pilot(pilot) => pilot.system.id,
             Target::Home(entrance) => entrance.solar_system_id,
         }
@@ -61,6 +83,15 @@ impl Target {
         match self {
             Target::System(system) => &system.name,
             Target::Station(station) => &station.name,
+            Target::Mapped(mapped) => mapped
+                .way
+                .as_ref()
+                .map_or(&mapped.system.name, |way| &way.name),
+            Target::Near(near) => match (&near.way, &near.station) {
+                (Some(way), _) if way.holes > 0 => &way.name,
+                (_, Some(station)) => &station.name,
+                (_, None) => &near.system.name,
+            },
             Target::Pilot(pilot) => &pilot.system.name,
             Target::Home(entrance) => &entrance.name,
         }
@@ -80,6 +111,8 @@ pub(crate) enum Route {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Choice {
     pub target: Target,
+    /// The systems to fly to first, in order, when the way goes through the map's holes.
+    pub stops: Vec<(i64, String)>,
     pub route: Route,
     /// Whose autopilot: the character the dialog was on, `None` for everyone online.
     pub pilot: Option<String>,
@@ -94,19 +127,31 @@ enum Picked {
     Everyone,
     /// Ctrl+Enter: one more stop on that character's route.
     Waypoint,
+    /// Alt+Enter: straight there by gate, whatever shortcut the map has.
+    Direct,
 }
 
 /// What the dialog was closed with: a choice, or `None` for Esc.
 pub(crate) type Done = Box<dyn Fn(Option<Choice>, &mut App)>;
 
 /// Works out the way home, off the main thread: it reads the map.
-pub(crate) type FindHome = Arc<dyn Fn(Option<&str>) -> WayHome + Send + Sync>;
+pub(crate) type FindHome = Arc<Ways>;
 
 /// Whose autopilot is being set.
 #[derive(Debug, Clone)]
 pub(crate) struct Pilot {
     pub name: String,
     pub portrait: Option<Arc<Image>>,
+}
+
+/// The route settings listed to be changed.
+#[derive(Debug, Default)]
+struct Panel {
+    /// `None` until they are read.
+    routing: Option<Routing>,
+    row: usize,
+    /// Whether anything was changed, and the ways have to be worked out again.
+    changed: bool,
 }
 
 /// Whether what is typed asks for the way home: `h`, `home`, or nothing yet, when home is
@@ -133,31 +178,87 @@ impl Target {
                 ),
                 ImageFormat::Jpeg,
             )),
-            Target::System(_) | Target::Home(_) => None,
+            Target::System(_) | Target::Mapped(_) | Target::Near(_) | Target::Home(_) => None,
         }
     }
 
-    /// The heading a row is listed under. Home needs none: it is the one row of its kind.
-    fn section(&self) -> Option<&'static str> {
+    /// The system a way through the map's holes may be shorter to. None for what already
+    /// knows its way.
+    fn system_id(&self) -> Option<i64> {
         match self {
-            Target::System(_) => Some("Systems"),
-            Target::Pilot(_) => Some("Pilots"),
-            Target::Station(_) => Some("Stations"),
+            Target::System(system) => Some(system.id),
+            Target::Station(station) => station.solar_system_id,
+            Target::Pilot(pilot) => Some(pilot.system.id),
+            Target::Mapped(_) | Target::Near(_) | Target::Home(_) => None,
+        }
+    }
+
+    /// The logo of who holds the system a row is, where anyone does.
+    fn logo(&self) -> Option<(String, ImageFormat)> {
+        let (Target::System(system)
+        | Target::Near(Near {
+            system,
+            station: None,
+            ..
+        })) = self
+        else {
+            return None;
+        };
+        let holder = system.sovereignty.as_ref()?;
+        Some((holder.logo(), ImageFormat::Png))
+    }
+
+    /// The heading a row is listed under. Home needs none: it is the one row of its kind.
+    fn section(&self) -> Option<String> {
+        match self {
+            Target::System(_) => Some("Systems".into()),
+            Target::Mapped(_) => Some("On the map".into()),
+            Target::Near(near) => Some(format!("Nearest  ·  {}", near.label)),
+            Target::Pilot(_) => Some("Pilots".into()),
+            Target::Station(_) => Some("Stations".into()),
             Target::Home(_) => None,
         }
     }
 }
 
-/// Systems first, then pilots, then stations, each cut to what the list has room for.
-fn listed(
+/// What a search found, before it is cut to what the list has room for.
+#[derive(Debug, Default)]
+struct Found {
     systems: Vec<SystemHit>,
+    mapped: Vec<Mapped>,
+    near: Vec<Near>,
     pilots: Vec<PilotHit>,
     stations: Vec<StationHit>,
-) -> Vec<Target> {
-    let systems = systems.into_iter().take(SYSTEMS).map(Target::System);
-    let pilots = pilots.into_iter().take(PILOTS).map(Target::Pilot);
-    let stations = stations.into_iter().take(STATIONS).map(Target::Station);
-    systems.chain(pilots).chain(stations).collect()
+}
+
+/// Systems first, then the map's own, then the nearest of what was asked for, then pilots,
+/// then stations; the nearest before them all when it was asked for by what it is. Each cut to what the
+/// list has room for.
+fn listed(found: Found) -> Vec<Target> {
+    let systems = found.systems.into_iter().take(SYSTEMS).map(Target::System);
+    let mapped = found.mapped.into_iter().take(MAPPED).map(Target::Mapped);
+    let leads = found.near.first().is_some_and(|near| near.leads);
+    let near = found.near.into_iter().take(NEAR).map(Target::Near);
+    let pilots = found.pilots.into_iter().take(PILOTS).map(Target::Pilot);
+    let stations = found
+        .stations
+        .into_iter()
+        .take(STATIONS)
+        .map(Target::Station);
+    let (first, later) = if leads {
+        (Some(near), None)
+    } else {
+        (None, Some(near))
+    };
+    first
+        .into_iter()
+        .flatten()
+        .chain(systems)
+        .chain(mapped)
+        .chain(later.into_iter().flatten())
+        .chain(pilots)
+        .chain(stations)
+        .collect()
 }
 
 /// The pilots named like `query`, those whose name starts with it first. Never `flying`:
@@ -189,6 +290,8 @@ fn stepped(selected: usize, step: isize, len: usize) -> usize {
 
 pub(crate) struct DestinationDialog {
     client: Client,
+    /// The map whose pilots can be flown to, and whose route settings are gone by.
+    map_id: Option<i64>,
     /// The characters the destination can go to, Tab going from one to the next; none
     /// known means everyone online.
     pilots: Vec<Pilot>,
@@ -204,9 +307,15 @@ pub(crate) struct DestinationDialog {
     home_asked: u64,
     input: Entity<InputState>,
     hits: Vec<Target>,
+    /// The ways through the map's holes to what is listed, by system.
+    shortcuts: HashMap<i64, Shortcut>,
     /// The way home, once it is worked out.
     home: Option<WayHome>,
     selected: usize,
+    /// Whether the way to the selected row is spelled out under it.
+    expanded: bool,
+    /// The route settings, while they are listed in place of what was found.
+    settings: Option<Panel>,
     /// Counts the searches asked for, so an answer that comes back late is dropped.
     asked: u64,
     searching: bool,
@@ -228,8 +337,10 @@ impl DestinationDialog {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("System, station or pilot"));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("System, alias, station, pilot, or what you need nearby")
+        });
         input.update(cx, |input, cx| input.focus(window, cx));
         let subscription = cx.subscribe_in(&input, window, |this, _, event, _, cx| {
             if matches!(event, InputEvent::Change) {
@@ -238,6 +349,7 @@ impl DestinationDialog {
         });
         let mut dialog = DestinationDialog {
             client,
+            map_id,
             pilots,
             current: 0,
             on_map: Vec::new(),
@@ -246,8 +358,11 @@ impl DestinationDialog {
             home_asked: 0,
             input,
             hits: Vec::new(),
+            shortcuts: HashMap::new(),
             home: None,
             selected: 0,
+            expanded: false,
+            settings: None,
             asked: 0,
             searching: false,
             waiting: None,
@@ -294,7 +409,7 @@ impl DestinationDialog {
         let pilot = self.pilot().map(|pilot| pilot.name.clone());
         cx.spawn(async move |this, cx| {
             let home = cx
-                .background_spawn(async move { find(pilot.as_deref()) })
+                .background_spawn(async move { find.home(pilot.as_deref()) })
                 .await;
             this.update(cx, |this, cx| {
                 if this.home_asked != asked {
@@ -361,14 +476,29 @@ impl DestinationDialog {
             {
                 return;
             }
-            let (systems, stations) = cx
+            let Ok((ways, flying, pilots)) = this.read_with(cx, |this, _| {
+                let flying = this.pilot().map(|pilot| pilot.name.clone());
+                let pilots = pilots_named(&this.on_map, &query, flying.as_deref());
+                (Arc::clone(&this.find_home), flying, pilots)
+            }) else {
+                return;
+            };
+            let (hits, shortcuts) = cx
                 .background_spawn({
                     let query = query.clone();
                     async move {
-                        let systems = client.search_systems(&query).unwrap_or_default();
-                        // A server from before stations could be searched finds systems only.
-                        let stations = client.search_stations(&query).unwrap_or_default();
-                        (systems, stations)
+                        let hits = listed(Found {
+                            systems: client.search_systems(&query).unwrap_or_default(),
+                            mapped: ways.called(&query, flying.as_deref()),
+                            near: ways.nearest(&query, flying.as_deref(), NEAR),
+                            pilots,
+                            // A server from before stations could be searched finds
+                            // systems only.
+                            stations: client.search_stations(&query).unwrap_or_default(),
+                        });
+                        let systems: Vec<i64> = hits.iter().filter_map(Target::system_id).collect();
+                        let shortcuts = ways.shortcuts(&systems, flying.as_deref());
+                        (hits, shortcuts)
                     }
                 })
                 .await;
@@ -377,12 +507,8 @@ impl DestinationDialog {
                     return;
                 }
                 this.searching = false;
-                let flying = this.pilot().map(|pilot| pilot.name.as_str());
-                let pilots = pilots_named(&this.on_map, &query, flying);
-                this.hits = home
-                    .into_iter()
-                    .chain(listed(systems, pilots, stations))
-                    .collect();
+                this.hits = home.into_iter().chain(hits).collect();
+                this.shortcuts = shortcuts;
                 this.fetch_pictures(cx);
                 this.selected = 0;
                 cx.notify();
@@ -402,7 +528,13 @@ impl DestinationDialog {
 
     /// Fetch the pictures of what is listed, once each. A row shows its icon until then.
     fn fetch_pictures(&mut self, cx: &mut Context<'_, Self>) {
-        let wanted: Vec<_> = self.hits.iter().filter_map(Target::picture).collect();
+        let pictures = self.hits.iter().filter_map(Target::picture);
+        let logos = self.hits.iter().filter_map(Target::logo);
+        // And of who holds each stop on a way through the map.
+        let stops = self.shortcuts.values().flat_map(|shortcut| &shortcut.legs);
+        let held = stops.filter_map(|leg| leg.system.as_ref()?.sovereignty.as_ref());
+        let logos = logos.chain(held.map(|holder| (holder.logo(), ImageFormat::Png)));
+        let wanted: Vec<_> = pictures.chain(logos).collect();
         for (url, format) in wanted {
             if self.pictures.contains_key(&url) {
                 continue;
@@ -434,16 +566,33 @@ impl DestinationDialog {
         }
     }
 
+    /// The way through the map's holes to the row at `index`, where there is one.
+    fn shortcut(&self, index: usize) -> Option<&Shortcut> {
+        let id = self.hits.get(index)?.system_id()?;
+        self.shortcuts.get(&id)
+    }
+
     fn choice(&self, target: Target, picked: Picked) -> Choice {
+        // A shortcut is this pilot's: everyone online is not where they are.
+        let stops = match picked {
+            Picked::Everyone | Picked::Direct => None,
+            Picked::One | Picked::Waypoint => target
+                .system_id()
+                .and_then(|id| self.shortcuts.get(&id))
+                .map(|shortcut| shortcut.stops.clone()),
+        };
         Choice {
             target,
+            stops: stops.unwrap_or_default(),
             route: match picked {
                 Picked::Waypoint => Route::Add,
-                Picked::One | Picked::Everyone => Route::Replace,
+                Picked::One | Picked::Everyone | Picked::Direct => Route::Replace,
             },
             pilot: match picked {
                 Picked::Everyone => None,
-                Picked::One | Picked::Waypoint => self.pilot().map(|pilot| pilot.name.clone()),
+                Picked::One | Picked::Waypoint | Picked::Direct => {
+                    self.pilot().map(|pilot| pilot.name.clone())
+                }
             },
         }
     }
@@ -473,7 +622,112 @@ impl DestinationDialog {
         }
     }
 
+    /// Right spells out the way to the selected row, left puts it away. They are caught
+    /// as the input's own actions, before it moves in what is typed; where there is no way
+    /// to show or to put away, they are left to it.
+    fn spell_out(&mut self, cx: &mut Context<'_, Self>) {
+        if self.settings.is_some() {
+            cx.stop_propagation();
+            return self.nudge(1, cx);
+        }
+        if !self.expanded && self.shortcut(self.selected).is_some() {
+            cx.stop_propagation();
+            self.expanded = true;
+            cx.notify();
+        }
+    }
+
+    fn put_away(&mut self, cx: &mut Context<'_, Self>) {
+        if self.settings.is_some() {
+            cx.stop_propagation();
+            return self.nudge(-1, cx);
+        }
+        if self.expanded {
+            cx.stop_propagation();
+            self.expanded = false;
+            cx.notify();
+        }
+    }
+
+    /// List the route settings in place of what was found, or put them away again.
+    fn toggle_settings(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(panel) = self.settings.take() {
+            // What was found was found under the old settings.
+            if let (true, Some(routing)) = (panel.changed, panel.routing) {
+                self.find_home = Arc::new(self.find_home.under(routing));
+                self.shortcuts.clear();
+                self.find_way_home(cx);
+            }
+            return cx.notify();
+        }
+        self.settings = Some(Panel::default());
+        cx.notify();
+        let ways = Arc::clone(&self.find_home);
+        cx.spawn(async move |this, cx| {
+            let routing = cx.background_spawn(async move { ways.routing() }).await;
+            this.update(cx, |this, cx| {
+                if let Some(panel) = &mut this.settings {
+                    panel.routing = Some(routing);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Move the selected setting one step, and tell the server.
+    fn nudge(&mut self, step: isize, cx: &mut Context<'_, Self>) {
+        let Some(panel) = &mut self.settings else {
+            return;
+        };
+        let Some(routing) = &mut panel.routing else {
+            return;
+        };
+        let Some(setting) = Setting::listed(routing).get(panel.row).copied() else {
+            return;
+        };
+        let Some(change) = setting.nudge(routing, step) else {
+            return;
+        };
+        panel.changed = true;
+        cx.notify();
+        let (client, Some(map_id)) = (self.client.clone(), self.map_id) else {
+            return;
+        };
+        // Kept here whatever comes of it: the ways go by what is set in front of the user.
+        cx.background_spawn(async move { client.save_user_settings(map_id, &change) })
+            .detach();
+    }
+
+    /// The keys while the settings are listed: they take them all.
+    fn settings_key(&mut self, event: &KeyDownEvent, cx: &mut Context<'_, Self>) {
+        cx.stop_propagation();
+        let Some(panel) = &mut self.settings else {
+            return;
+        };
+        let rows = panel
+            .routing
+            .as_ref()
+            .map_or(0, |routing| Setting::listed(routing).len());
+        match event.keystroke.key.as_str() {
+            "escape" | "enter" => self.toggle_settings(cx),
+            "," if event.keystroke.modifiers.control => self.toggle_settings(cx),
+            "down" => panel.row = stepped(panel.row, 1, rows),
+            "up" => panel.row = stepped(panel.row, -1, rows),
+            _ => return,
+        }
+        cx.notify();
+    }
+
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.settings.is_some() {
+            return self.settings_key(event, cx);
+        }
+        if event.keystroke.key == "," && event.keystroke.modifiers.control {
+            cx.stop_propagation();
+            return self.toggle_settings(cx);
+        }
         let step = match event.keystroke.key.as_str() {
             "escape" => {
                 cx.stop_propagation();
@@ -486,6 +740,8 @@ impl DestinationDialog {
                     Picked::Everyone
                 } else if keys.control {
                     Picked::Waypoint
+                } else if keys.alt {
+                    Picked::Direct
                 } else {
                     Picked::One
                 };
@@ -519,7 +775,7 @@ const ROW: f32 = 34.0;
 const HEADING_ROW: f32 = 24.0;
 
 /// The line that names the kind of rows under it.
-fn heading(label: &'static str, theme: &Theme) -> Div {
+fn heading(label: &str, theme: &Theme) -> Div {
     div()
         .flex()
         .flex_none()
@@ -594,10 +850,23 @@ fn lead(target: &Target, picture: Option<Arc<Image>>, theme: &Theme) -> Div {
             .child(img(picture).size(rpx(24.0)).rounded(px(2.0)));
     }
     let (color, inside) = match target {
-        Target::System(system) => {
+        Target::System(system)
+        | Target::Mapped(Mapped { system, .. })
+        | Target::Near(Near {
+            system,
+            station: None,
+            ..
+        }) => {
             let (label, color) =
                 crate::theme::class_meta(system.wormhole_class_id, Some(system.security));
             (color, div().child(label).into_any_element())
+        }
+        Target::Near(near) => {
+            let (_, color) = crate::theme::class_meta(None, Some(near.system.security));
+            (
+                color,
+                icon("icons/building-2.svg", 13.0, color).into_any_element(),
+            )
         }
         Target::Station(station) => {
             let (_, color) = crate::theme::class_meta(None, Some(station.security));
@@ -639,17 +908,33 @@ fn lead(target: &Target, picture: Option<Arc<Image>>, theme: &Theme) -> Div {
         .child(inside)
 }
 
-fn row(
-    index: usize,
-    target: &Target,
-    picture: Option<Arc<Image>>,
-    selected: usize,
-    theme: &Theme,
-    cx: &mut Context<'_, DestinationDialog>,
-) -> impl IntoElement + use<> {
-    let muted = theme.muted_foreground;
-    let detail = match target {
-        Target::System(system) => system.region.clone(),
+/// What a row says on the right: where it is, or how far.
+fn detail(target: &Target, shortcut: Option<&Shortcut>) -> String {
+    if let Some(shortcut) = shortcut {
+        let far = match shortcut.by_gate {
+            Some(by_gate) => format!(
+                "{} instead of {by_gate}",
+                jumps(shortcut.jumps, "jump", "jumps")
+            ),
+            None => jumps(shortcut.jumps, "jump", "jumps"),
+        };
+        return match shortcut.stops.first() {
+            Some((_, entrance)) => format!("via {entrance}  ·  {far}"),
+            None => format!("{far} through the hole here"),
+        };
+    }
+    match target {
+        // The region, and who holds the system where anyone does.
+        Target::System(system) => match &system.sovereignty {
+            Some(holder) => format!("{}  ·  {}", holder.name(), system.region),
+            None => system.region.clone(),
+        },
+        Target::Mapped(mapped) => distance(
+            mapped.way.as_ref(),
+            mapped.from_here,
+            "No way there on the map",
+        ),
+        Target::Near(near) => distance(near.way.as_ref(), near.from_here, "Here"),
         Target::Station(station) if station.is_trade_hub => {
             format!("Trade hub  ·  {}", station.system_name)
         }
@@ -666,8 +951,27 @@ fn row(
                 jumps(holes, "hole", "holes")
             ),
         },
-    };
-    let name = match target {
+    }
+}
+
+/// How far a way is, as a row says it; `none` when there is no way to tell of.
+fn distance(way: Option<&Entrance>, from_here: Option<usize>, none: &str) -> String {
+    match (way, from_here) {
+        (Some(way), _) if way.holes > 0 => format!(
+            "via {}  ·  {}  ·  {}",
+            way.name,
+            jumps(way.gates, "jump", "jumps"),
+            jumps(way.holes, "hole", "holes")
+        ),
+        (Some(way), _) => jumps(way.gates, "jump", "jumps"),
+        (None, Some(n)) => format!("{} through the hole here", jumps(n, "jump", "jumps")),
+        (None, None) => none.to_string(),
+    }
+}
+
+/// What a row is called, with a quieter word beside it where one helps.
+fn name(target: &Target, muted: Hsla) -> Div {
+    match target {
         // Home, and in a quieter voice where the gates leave off for it.
         Target::Home(entrance) => div()
             .flex()
@@ -684,6 +988,22 @@ fn row(
                     .text_color(muted)
                     .child(entrance.name.clone()),
             ),
+        // What the map calls it, and in a quieter voice what it is.
+        Target::Mapped(mapped) => {
+            let alias = mapped.alias.clone();
+            div()
+                .flex()
+                .items_baseline()
+                .gap(rpx(6.0))
+                .children(alias.map(|alias| div().flex_none().child(alias)))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .when(mapped.alias.is_some(), |d| d.text_color(muted))
+                        .child(mapped.system.name.clone()),
+                )
+        }
         // The pilot, and in a quieter voice whose they are.
         Target::Pilot(pilot) => div()
             .flex()
@@ -697,8 +1017,53 @@ fn row(
                     .text_color(muted)
                     .child(format!("[{}]", pilot.ticker)),
             ),
+        // The station that has it and where it is; or the system and who holds it.
+        Target::Near(near) => {
+            let (called, beside) = match &near.station {
+                Some(station) => {
+                    let more = match near.more {
+                        0 => String::new(),
+                        n => format!("  +{n}"),
+                    };
+                    (station.name.clone(), format!("{}{more}", near.system.name))
+                }
+                None => (
+                    near.system.name.clone(),
+                    near.system
+                        .sovereignty
+                        .as_ref()
+                        .map_or_else(|| near.system.region.clone(), |s| s.name().to_string()),
+                ),
+            };
+            div()
+                .flex()
+                .items_baseline()
+                .gap(rpx(6.0))
+                .child(div().min_w_0().truncate().child(called))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(rpx(11.5))
+                        .text_color(muted)
+                        .child(beside),
+                )
+        }
         other => div().truncate().child(other.name().to_string()),
-    };
+    }
+}
+
+fn row(
+    index: usize,
+    target: &Target,
+    (picture, logo): (Option<Arc<Image>>, Option<Arc<Image>>),
+    shortcut: Option<&Shortcut>,
+    selected: usize,
+    theme: &Theme,
+    cx: &mut Context<'_, DestinationDialog>,
+) -> impl IntoElement + use<> {
+    let muted = theme.muted_foreground;
+    let detail = detail(target, shortcut);
+    let name = name(target, muted);
     let chosen = index == selected;
     div()
         .id(("destination-hit", index))
@@ -732,10 +1097,11 @@ fn row(
         )
         .child(lead(target, picture, theme))
         .child(name.min_w_0().flex_1())
+        .children(logo.map(|logo| img(logo).flex_none().size(rpx(16.0)).rounded(px(2.0))))
         .child(
             div()
                 .flex_none()
-                .max_w(rpx(220.0))
+                .max_w(rpx(280.0))
                 .truncate()
                 .text_size(rpx(11.5))
                 .text_color(muted)
@@ -746,7 +1112,115 @@ fn row(
         })
 }
 
-const PROMPT: &str = "Type a system, a station or a pilot, or h for home.";
+const STEP: f32 = 28.0;
+
+/// The way to a row, under it: one line for each run of gates and each hole, top down,
+/// each with how it is flown and what the system it ends in is.
+fn steps(
+    shortcut: &Shortcut,
+    pictures: &HashMap<String, Option<Arc<Image>>>,
+    theme: &Theme,
+) -> Vec<Div> {
+    let muted = theme.muted_foreground;
+    let last = shortcut.legs.len().saturating_sub(1);
+    shortcut
+        .legs
+        .iter()
+        .enumerate()
+        .map(|(index, leg)| {
+            let (how, color) = if leg.hole {
+                ("hole".to_string(), theme.primary)
+            } else {
+                (jumps(leg.jumps, "jump", "jumps"), muted)
+            };
+            let system = leg.system.as_ref();
+            let (class, class_color) = system.map_or(("?", muted), |system| {
+                crate::theme::class_meta(system.wormhole_class_id, Some(system.security))
+            });
+            let name = system.map_or_else(|| format!("system {}", leg.to), |s| s.name.clone());
+            let holder = system.and_then(|system| system.sovereignty.as_ref());
+            let logo = holder.and_then(|holder| pictures.get(&holder.logo()).cloned().flatten());
+            let place = match (holder, system) {
+                (Some(holder), Some(system)) => format!("{}  ·  {}", holder.name(), system.region),
+                (None, Some(system)) => system.region.clone(),
+                (_, None) => String::new(),
+            };
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(rpx(8.0))
+                .h(rpx(STEP))
+                .pl(rpx(24.0))
+                .pr(rpx(12.0))
+                .bg(theme.primary.opacity(0.06))
+                .when(index == last, |d| d.pb(rpx(4.0)))
+                .text_size(rpx(12.5))
+                // How it is flown, set against the line the steps hang on.
+                .child(
+                    div()
+                        .flex_none()
+                        .w(rpx(62.0))
+                        .pl(rpx(10.0))
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .border_l_1()
+                        .border_color(color.opacity(0.5))
+                        .text_size(rpx(11.5))
+                        .text_color(color)
+                        .child(how),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(rpx(26.0))
+                        .h(rpx(17.0))
+                        .rounded(px(2.0))
+                        .border_1()
+                        .border_color(class_color.opacity(0.35))
+                        .bg(class_color.opacity(0.12))
+                        .font_family(HEADING)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(rpx(10.0))
+                        .text_color(class_color)
+                        .child(class),
+                )
+                .children(
+                    leg.alias
+                        .clone()
+                        .map(|alias| div().flex_none().text_color(theme.foreground).child(alias)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .text_color(if leg.alias.is_some() {
+                            muted
+                        } else {
+                            theme.foreground.opacity(0.9)
+                        })
+                        .child(name),
+                )
+                .children(logo.map(|logo| img(logo).flex_none().size(rpx(14.0)).rounded(px(2.0))))
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(rpx(260.0))
+                        .truncate()
+                        .text_size(rpx(11.5))
+                        .text_color(muted)
+                        .child(place),
+                )
+        })
+        .collect()
+}
+
+const PROMPT: &str = "Type a system, an alias, a station or a pilot, or h for home.";
 
 impl DestinationDialog {
     /// The line under the search when there is nothing to list, or something to add.
@@ -852,8 +1326,145 @@ impl DestinationDialog {
                 "Waypoint",
                 theme,
             ))
+            .child(hint(
+                vec![keycap(theme).child("Alt"), enter()],
+                "By gate",
+                theme,
+            ))
+            .child(hint(
+                vec![keycap(theme).child(icon("icons/arrow-right.svg", 11.0, fg))],
+                "Route",
+                theme,
+            ))
+            .child(hint(
+                vec![keycap(theme).child("Ctrl"), keycap(theme).child(",")],
+                "Settings",
+                theme,
+            ))
             .child(
                 hint(vec![keycap(theme).child("Esc")], "Close", theme)
+                    .ml_auto()
+                    .flex_none(),
+            )
+    }
+}
+
+/// One route setting: what it is, and what it is set to between the arrows that change it.
+fn setting_row(
+    setting: Setting,
+    routing: &Routing,
+    (index, selected): (usize, usize),
+    theme: &Theme,
+) -> Div {
+    let chosen = index == selected;
+    let muted = theme.muted_foreground;
+    let (value, meaning) = setting.value(routing);
+    let arrow = |path| {
+        icon(
+            path,
+            11.0,
+            if chosen {
+                theme.primary
+            } else {
+                muted.opacity(0.4)
+            },
+        )
+    };
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(rpx(10.0))
+        .h(rpx(ROW))
+        .px(rpx(14.0))
+        .text_size(rpx(13.5))
+        .text_color(theme.foreground.opacity(if chosen { 1.0 } else { 0.85 }))
+        .when(chosen, |d| {
+            d.bg(theme.primary.opacity(0.12)).child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(2.0))
+                    .bg(theme.primary),
+            )
+        })
+        .child(div().flex_1().min_w_0().truncate().child(setting.label()))
+        .child(
+            div()
+                .flex_none()
+                .text_size(rpx(11.5))
+                .text_color(muted)
+                .child(meaning),
+        )
+        .child(arrow("icons/arrow-left.svg"))
+        .child(
+            div()
+                .flex_none()
+                .w(rpx(120.0))
+                .flex()
+                .justify_center()
+                .font_family(HEADING)
+                .font_weight(FontWeight::MEDIUM)
+                .child(value),
+        )
+        .child(arrow("icons/arrow-right.svg"))
+}
+
+impl DestinationDialog {
+    /// The route settings, listed in place of what was found.
+    fn settings_rows(panel: &Panel, theme: &Theme) -> Vec<gpui_kit::AnyElement> {
+        let mut rows = vec![heading("Route settings", theme).into_any_element()];
+        match &panel.routing {
+            Some(routing) => {
+                let listed = Setting::listed(routing);
+                let lines = listed.into_iter().enumerate().map(|(index, setting)| {
+                    setting_row(setting, routing, (index, panel.row), theme).into_any_element()
+                });
+                rows.extend(lines);
+            }
+            None => rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(rpx(ROW))
+                    .px(rpx(14.0))
+                    .text_size(rpx(12.5))
+                    .text_color(theme.muted_foreground)
+                    .child("Reading them…")
+                    .into_any_element(),
+            ),
+        }
+        rows
+    }
+
+    fn settings_footer(theme: &Theme) -> Div {
+        let fg = theme.foreground.opacity(0.8);
+        let key = |path| keycap(theme).child(icon(path, 11.0, fg));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(rpx(14.0))
+            .h(rpx(32.0))
+            .px(rpx(12.0))
+            .border_t_1()
+            .border_color(theme.foreground.opacity(0.1))
+            .bg(theme.foreground.opacity(0.03))
+            .child(hint(
+                vec![key("icons/arrow-up.svg"), key("icons/arrow-down.svg")],
+                "Pick",
+                theme,
+            ))
+            .child(hint(
+                vec![key("icons/arrow-left.svg"), key("icons/arrow-right.svg")],
+                "Change",
+                theme,
+            ))
+            .child(
+                hint(vec![keycap(theme).child("Esc")], "Back", theme)
                     .ml_auto()
                     .flex_none(),
             )
@@ -871,12 +1482,12 @@ impl Render for DestinationDialog {
         let selected = self.selected;
         let hits = self.hits.clone();
         // A heading wherever the kind of row changes, so stations do not run on from systems.
-        let mut rows = Vec::with_capacity(hits.len() + 3);
+        let mut rows = Vec::with_capacity(hits.len() + 4);
         let mut section = None;
         for (index, target) in hits.iter().enumerate() {
             if target.section() != section {
                 section = target.section();
-                if let Some(label) = section {
+                if let Some(label) = &section {
                     // A line over every heading but the one the list starts with.
                     let heading = heading(label, &theme).when(index > 0, |d| {
                         d.mt(rpx(4.0))
@@ -886,11 +1497,31 @@ impl Render for DestinationDialog {
                     rows.push(heading.into_any_element());
                 }
             }
-            let picture = target
-                .picture()
-                .and_then(|(url, _)| self.pictures.get(&url).cloned().flatten());
-            rows.push(row(index, target, picture, selected, &theme, cx).into_any_element());
+            let fetched = |picture: Option<(String, ImageFormat)>| {
+                picture.and_then(|(url, _)| self.pictures.get(&url).cloned().flatten())
+            };
+            let pictures = (fetched(target.picture()), fetched(target.logo()));
+            let shortcut = self.shortcut(index);
+            rows.push(
+                row(index, target, pictures, shortcut, selected, &theme, cx).into_any_element(),
+            );
+            if let Some(shortcut) = shortcut.filter(|_| self.expanded && index == selected) {
+                let steps = steps(shortcut, &self.pictures, &theme);
+                rows.extend(steps.into_iter().map(IntoElement::into_any_element));
+            }
         }
+        // As the window was sized when it was opened.
+        let scale = f32::from(cx.theme().font_size) / crate::ui::BASE_FONT;
+        // The settings take the place of what was found while they are listed.
+        let listing = self.settings.as_ref();
+        let (rows, status, footer) = match listing {
+            Some(panel) => (
+                Self::settings_rows(panel, &theme),
+                None,
+                Self::settings_footer(&theme),
+            ),
+            None => (rows, status, Self::footer(&theme)),
+        };
         let panel = div()
             .relative()
             .w_full()
@@ -923,12 +1554,17 @@ impl Render for DestinationDialog {
                             .child(status)
                     })),
             )
-            .child(Self::footer(&theme));
+            .child(footer);
         // The window is as tall as the longest list and see-through; the panel is as tall
         // as what it lists. A click beside it closes, as Esc does.
         div()
             .size_full()
+            // The window is centred, and taller than a plain list by the room for a way
+            // spelled out: half of that above keeps the search where it would sit without.
+            .pt(px((HEIGHT - LIST_HEIGHT) / 2.0 * scale))
             .capture_key_down(cx.listener(Self::key))
+            .capture_action(cx.listener(|this, _: &MoveRight, _, cx| this.spell_out(cx)))
+            .capture_action(cx.listener(|this, _: &MoveLeft, _, cx| this.put_away(cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.close(None, window, cx)),
@@ -1025,6 +1661,7 @@ mod tests {
             security: 0.9,
             wormhole_class_id: None,
             region: "The Forge".into(),
+            sovereignty: None,
         }
     }
 
@@ -1033,6 +1670,7 @@ mod tests {
             id,
             name: name.into(),
             type_id: Some(1529),
+            solar_system_id: Some(1),
             is_trade_hub: false,
             system_name: "Jita".into(),
             security: 0.9,
@@ -1049,16 +1687,102 @@ mod tests {
         }
     }
 
+    fn mapped(id: i64, alias: &str) -> Mapped {
+        Mapped {
+            alias: Some(alias.into()),
+            system: system(id, "J100001"),
+            way: Some(Entrance {
+                solar_system_id: 7,
+                name: "Urlen".into(),
+                home: "J100001".into(),
+                gates: 2,
+                holes: 1,
+            }),
+            from_here: None,
+        }
+    }
+
     #[test]
-    fn lists_systems_then_pilots_then_stations_and_cuts_each() {
-        let systems = (0..20).map(|i| system(i, "Sys")).collect();
-        let pilots = (50..60).map(|i| pilot("Pilot", i)).collect();
-        let stations = (100..120).map(|i| station(i, "Station")).collect();
-        let hits = listed(systems, pilots, stations);
-        assert_eq!(hits.len(), SYSTEMS + PILOTS + STATIONS);
+    fn lists_each_kind_in_its_place_and_cuts_each() {
+        let hits = listed(Found {
+            systems: (0..20).map(|i| system(i, "Sys")).collect(),
+            mapped: (30..40).map(|i| mapped(i, "C3a")).collect(),
+            near: (40..50).map(|i| near(i, None)).collect(),
+            pilots: (50..60).map(|i| pilot("Pilot", i)).collect(),
+            stations: (100..120).map(|i| station(i, "Station")).collect(),
+        });
+        assert_eq!(hits.len(), SYSTEMS + MAPPED + NEAR + PILOTS + STATIONS);
         assert!(matches!(hits[SYSTEMS - 1], Target::System(_)));
-        assert_eq!(hits[SYSTEMS].id(), 50);
-        assert_eq!(hits[SYSTEMS + PILOTS].id(), 100);
+        assert!(matches!(hits[SYSTEMS], Target::Mapped(_)));
+        assert!(matches!(hits[SYSTEMS + MAPPED], Target::Near(_)));
+        assert_eq!(hits[SYSTEMS + MAPPED + NEAR].id(), 50);
+        assert_eq!(hits[SYSTEMS + MAPPED + NEAR + PILOTS].id(), 100);
+    }
+
+    #[test]
+    fn what_was_asked_for_by_what_it_is_comes_first() {
+        let mut asked = near(40, None);
+        asked.leads = true;
+        let hits = listed(Found {
+            systems: vec![system(1, "Sys")],
+            near: vec![asked],
+            ..Found::default()
+        });
+        assert!(matches!(hits[0], Target::Near(_)));
+    }
+
+    fn near(id: i64, station: Option<i64>) -> Near {
+        Near {
+            label: "Repair Facilities".into(),
+            leads: false,
+            system: system(id, "Urlen"),
+            station: station.map(|id| crate::near::StationRef {
+                id,
+                name: "Urlen II - Repair".into(),
+                solar_system_id: 7,
+            }),
+            more: 0,
+            way: Some(Entrance {
+                solar_system_id: id,
+                name: "Urlen".into(),
+                home: "Urlen".into(),
+                gates: 2,
+                holes: 0,
+            }),
+            from_here: None,
+        }
+    }
+
+    #[test]
+    fn the_nearest_is_flown_to_by_station_unless_holes_lie_between() {
+        let by_gate = Target::Near(near(7, Some(60)));
+        assert_eq!((by_gate.id(), by_gate.name()), (60, "Urlen II - Repair"));
+        assert_eq!(detail(&by_gate, None), "2 jumps");
+        let mut down_a_hole = near(7, Some(60));
+        down_a_hole.way = Some(Entrance {
+            solar_system_id: 3,
+            name: "Perimeter".into(),
+            home: "Urlen".into(),
+            gates: 1,
+            holes: 2,
+        });
+        let down_a_hole = Target::Near(down_a_hole);
+        assert_eq!((down_a_hole.id(), down_a_hole.name()), (3, "Perimeter"));
+        let mut here = near(7, None);
+        here.way = None;
+        assert_eq!(detail(&Target::Near(here), None), "Here");
+    }
+
+    #[test]
+    fn a_mapped_system_is_flown_to_where_the_gates_end() {
+        let target = Target::Mapped(mapped(31, "C3a"));
+        assert_eq!(target.id(), 7);
+        assert_eq!(target.name(), "Urlen");
+        let no_way = Target::Mapped(Mapped {
+            way: None,
+            ..mapped(31, "C3a")
+        });
+        assert_eq!(no_way.id(), 31);
     }
 
     #[test]

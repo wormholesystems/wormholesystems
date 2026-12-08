@@ -164,6 +164,9 @@ pub(crate) struct Connection {
     pub kind: ConnectionKind,
     pub mass_status: Option<MassStatus>,
     pub time_status: Option<TimeStatus>,
+    /// The biggest ship class it takes, once anyone has said.
+    #[serde(default)]
+    pub size: Option<WormholeSize>,
     /// Rolling it is off: the hole is kept for the way home.
     #[serde(default)]
     pub preserve_mass: bool,
@@ -358,6 +361,40 @@ pub(crate) struct SystemHit {
     pub wormhole_class_id: Option<i64>,
     #[serde(default)]
     pub region: String,
+    /// Who holds the system, where anyone does.
+    #[serde(default)]
+    pub sovereignty: Option<Sovereignty>,
+}
+
+/// Who holds sovereignty in a system.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(crate) enum Sovereignty {
+    Alliance { id: i64, name: String },
+    Corporation { id: i64, name: String },
+    Faction { id: i64, name: String },
+}
+
+impl Sovereignty {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Sovereignty::Alliance { name, .. }
+            | Sovereignty::Corporation { name, .. }
+            | Sovereignty::Faction { name, .. } => name,
+        }
+    }
+
+    /// The holder's logo at CCP's image server. A faction's is kept with the corporations.
+    pub(crate) fn logo(&self) -> String {
+        match self {
+            Sovereignty::Alliance { id, .. } => {
+                format!("https://images.evetech.net/alliances/{id}/logo?size=64")
+            }
+            Sovereignty::Corporation { id, .. } | Sovereignty::Faction { id, .. } => {
+                format!("https://images.evetech.net/corporations/{id}/logo?size=64")
+            }
+        }
+    }
 }
 
 /// A station found by name, with the system it is in.
@@ -368,6 +405,9 @@ pub(crate) struct StationHit {
     /// The kind of station, for its icon. Absent from a server that does not say yet.
     #[serde(default)]
     pub type_id: Option<i64>,
+    /// The system it is in. Absent from a server that does not say yet.
+    #[serde(default)]
+    pub solar_system_id: Option<i64>,
     pub system_name: String,
     pub security: f64,
     #[serde(default)]
@@ -410,6 +450,103 @@ pub(crate) struct UserSettings {
     /// List a system's statics first when picking a wormhole's type.
     #[serde(default)]
     pub show_statics_first: bool,
+    /// How routes are chosen, as the website's route settings have it.
+    #[serde(flatten)]
+    pub routing: Routing,
+}
+
+/// Which of two ways is the better one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RoutePreference {
+    Shorter,
+    Safer,
+    LessSecure,
+}
+
+/// A user's route settings for a map. What a server from before one of them leaves out is
+/// what the website starts everyone with.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Routing {
+    #[serde(default = "Routing::shorter", rename = "route_preference")]
+    pub preference: RoutePreference,
+    /// 0 to 100: how hard the safer and less secure preferences lean.
+    #[serde(default = "Routing::half", rename = "security_penalty")]
+    pub penalty: i32,
+    /// The worst lifetime and mass of a hole still taken.
+    #[serde(default = "Routing::critical", rename = "route_allow_time_status")]
+    pub worst_time: TimeStatus,
+    #[serde(default = "Routing::reduced", rename = "route_allow_mass_status")]
+    pub worst_mass: MassStatus,
+    /// Whether the map's holes are taken at all.
+    #[serde(default = "Routing::yes", rename = "route_use_wormholes")]
+    pub holes: bool,
+    /// The smallest hole still taken. One nobody has sized is taken whatever this says.
+    #[serde(default = "Routing::small", rename = "route_min_size")]
+    pub min_size: WormholeSize,
+    /// Whether EVE Scout's public holes out of Thera and Turnur are taken too.
+    #[serde(default, rename = "route_use_evescout")]
+    pub eve_scout: bool,
+}
+
+/// A public hole out of Thera or Turnur, as EVE Scout's scouts have it.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct ScoutedHole {
+    pub hub_solar_system_id: i64,
+    pub solar_system_id: i64,
+    pub mass_status: MassStatus,
+    pub time_status: TimeStatus,
+    /// `frigate`, `medium`, `large` or `capital`.
+    #[serde(default)]
+    pub max_ship_size: Option<String>,
+}
+
+impl ScoutedHole {
+    /// Its size in the map's own words, where EVE Scout says one of them.
+    pub(crate) fn size(&self) -> Option<WormholeSize> {
+        match self.max_ship_size.as_deref()? {
+            "frigate" => Some(WormholeSize::Small),
+            "medium" => Some(WormholeSize::Medium),
+            "large" => Some(WormholeSize::Large),
+            "capital" => Some(WormholeSize::Xl),
+            _ => None,
+        }
+    }
+}
+
+impl Routing {
+    fn shorter() -> RoutePreference {
+        RoutePreference::Shorter
+    }
+    fn half() -> i32 {
+        50
+    }
+    fn critical() -> TimeStatus {
+        TimeStatus::Critical
+    }
+    fn reduced() -> MassStatus {
+        MassStatus::Reduced
+    }
+    fn yes() -> bool {
+        true
+    }
+    fn small() -> WormholeSize {
+        WormholeSize::Small
+    }
+}
+
+impl Default for Routing {
+    fn default() -> Self {
+        Routing {
+            preference: Routing::shorter(),
+            penalty: Routing::half(),
+            worst_time: Routing::critical(),
+            worst_mass: Routing::reduced(),
+            holes: true,
+            min_size: Routing::small(),
+            eve_scout: false,
+        }
+    }
 }
 
 /// One change to a signature, as the website's row makes it.
@@ -470,6 +607,14 @@ pub(crate) struct ResolveGhost {
 #[derive(Deserialize)]
 struct RoutingGraph {
     adjacency: std::collections::HashMap<String, Vec<i64>>,
+    #[serde(default)]
+    security: std::collections::HashMap<String, f64>,
+    #[serde(default)]
+    jove: Vec<i64>,
+    #[serde(default)]
+    services: Vec<crate::near::Group>,
+    #[serde(default)]
+    corporations: Vec<crate::near::Group>,
 }
 
 #[derive(Deserialize)]
@@ -717,15 +862,48 @@ impl Client {
         self.get("/api/grid-config")
     }
 
-    /// Which systems each system has a stargate to. A jump along one is travel, never a
-    /// new hole.
-    pub(crate) fn stargates(&self) -> Result<std::collections::HashMap<i64, Vec<i64>>> {
+    /// Which systems each system has a stargate to (a jump along one is travel, never a
+    /// new hole), and the tables a nearest search reads.
+    pub(crate) fn routing(
+        &self,
+    ) -> Result<(std::collections::HashMap<i64, Vec<i64>>, crate::near::Atlas)> {
         let graph: RoutingGraph = self.get("/api/routing-graph")?;
-        Ok(graph
+        let gates = graph
             .adjacency
             .into_iter()
             .filter_map(|(k, v)| Some((k.parse().ok()?, v)))
-            .collect())
+            .collect();
+        let atlas = crate::near::Atlas {
+            jove: graph.jove.into_iter().collect(),
+            security: graph
+                .security
+                .into_iter()
+                .filter_map(|(k, v)| Some((k.parse().ok()?, v)))
+                .collect(),
+            services: graph.services,
+            owners: graph.corporations,
+        };
+        Ok((gates, atlas))
+    }
+
+    /// The systems with these ids, as a search would list them.
+    pub(crate) fn resolve_systems(&self, ids: &[i64]) -> Result<Vec<SystemHit>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+        self.get(&format!("/api/systems/resolve?ids={}", ids.join(",")))
+    }
+
+    /// EVE Scout's public holes, as the server last read them.
+    pub(crate) fn eve_scout(&self) -> Result<Vec<ScoutedHole>> {
+        self.get("/api/evescout")
+    }
+
+    /// Change some of the user's settings for a map: what is left out stays as it is.
+    pub(crate) fn save_user_settings(&self, map_id: i64, change: &serde_json::Value) -> Result<()> {
+        self.post::<serde_json::Value>(&format!("/api/maps/{map_id}/settings/user"), change)?;
+        Ok(())
     }
 
     pub(crate) fn user_settings(&self, map_id: i64) -> Result<UserSettings> {
