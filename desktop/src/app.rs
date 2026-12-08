@@ -95,6 +95,13 @@ impl Page {
     }
 }
 
+/// How the user has jumps mapped, as the website's map settings say.
+#[derive(Clone, Copy, Default)]
+struct Mapping {
+    suggest_alias: bool,
+    track_capsules: bool,
+}
+
 enum Level {
     Info,
     Done,
@@ -128,7 +135,8 @@ pub(crate) struct DesktopApp {
     /// What a nearest search reads: observatories, security, stations by service and owner.
     atlas: Arc<crate::near::Atlas>,
     /// The website's "suggest an alias" setting for this map.
-    suggest_alias: bool,
+    /// The user's own settings on the map that say how jumps are mapped.
+    mapping: Mapping,
     watcher: Option<Arc<Mutex<Watcher>>>,
     /// This machine's characters: name, system, id.
     characters: Vec<(String, String, Option<i64>)>,
@@ -241,7 +249,7 @@ impl DesktopApp {
             grid: Grid::default(),
             stargates: Arc::default(),
             atlas: Arc::default(),
-            suggest_alias: false,
+            mapping: Mapping::default(),
             watcher: None,
             characters: Vec::new(),
             portraits: HashMap::new(),
@@ -678,7 +686,10 @@ impl DesktopApp {
             let result = fetch.await;
             this.update(cx, |this, cx| match result {
                 Ok(settings) => {
-                    this.suggest_alias = settings.suggest_alias;
+                    this.mapping = Mapping {
+                        suggest_alias: settings.suggest_alias,
+                        track_capsules: settings.track_capsules,
+                    };
                     this.sigs.update(cx, |sigs, cx| {
                         sigs.statics_first = settings.show_statics_first;
                         cx.notify();
@@ -1112,7 +1123,8 @@ impl DesktopApp {
             catalog: Arc::clone(&self.catalog),
             grid: self.grid,
             stargates: Arc::clone(&self.stargates),
-            suggest_alias: self.suggest_alias,
+            suggest_alias: self.mapping.suggest_alias,
+            track_capsules: self.mapping.track_capsules,
         }
     }
 
