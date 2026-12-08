@@ -27,6 +27,7 @@ describe('AUTOMATION', () => {
 			prompt_for_signature: true,
 			preselect_signature: false,
 			suggest_alias: true,
+			track_capsules: false,
 			copy_bookmark: false,
 			follow_character: false,
 		});

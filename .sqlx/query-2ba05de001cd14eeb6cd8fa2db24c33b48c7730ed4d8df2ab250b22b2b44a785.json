@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select c.id, c.name, c.is_preferred, coalesce(s.online, false) as \"online!\",\n                  case when s.online then s.solar_system_id end as \"solar_system_id?\",\n                  exists (select 1 from esi_tokens t\n                          where t.character_id = c.id and t.rejected_at is not null)\n                      as \"needs_login!\"\n           from characters c\n           left join character_status s on s.character_id = c.id\n           where c.user_id = $1 order by c.name",
+  "query": "select c.id, c.name, c.is_preferred, coalesce(s.online, false) as \"online!\",\n                  case when s.online then s.solar_system_id end as \"solar_system_id?\",\n                  coalesce(s.online and s.ship_type_id = any($2), false) as \"in_capsule!\",\n                  exists (select 1 from esi_tokens t\n                          where t.character_id = c.id and t.rejected_at is not null)\n                      as \"needs_login!\"\n           from characters c\n           left join character_status s on s.character_id = c.id\n           where c.user_id = $1 order by c.name",
   "describe": {
     "columns": [
       {
@@ -50,6 +50,12 @@
       },
       {
         "ordinal": 5,
+        "name": "in_capsule!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
         "name": "needs_login!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -57,7 +63,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8",
+        "Int8Array"
       ]
     },
     "nullable": [
@@ -66,8 +73,9 @@
       false,
       null,
       null,
+      null,
       null
     ]
   },
-  "hash": "4cda00c0871c87f881c3a7bd4b7ce7c616578a1f64eeab2a6f937aa0ce6a5e8f"
+  "hash": "2ba05de001cd14eeb6cd8fa2db24c33b48c7730ed4d8df2ab250b22b2b44a785"
 }

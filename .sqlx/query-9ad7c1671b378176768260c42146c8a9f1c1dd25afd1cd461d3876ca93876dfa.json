@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select tracking_allowed, structures_shared, show_threat_level,\n                  compact_signature_list,\n                  show_statics_first,\n                  route_preference,\n                  security_penalty,\n                  route_allow_time_status,\n                  route_allow_mass_status,\n                  route_use_evescout,\n                  route_use_wormholes,\n                  route_min_size,\n                  prompt_for_signature, preselect_signature, suggest_alias, copy_bookmark,\n                  follow_character, tracked_character_ids,\n                  killmail_filter,\n                  is_archived,\n                  (introduction_confirmed_at is not null) as \"introduction_confirmed!\",\n                  hidden_panels, layout_breakpoints,\n                  layout_override, is_pinned,\n                  background_image_path,\n                  background_image_mode\n           from map_user_settings where map_id = $1 and user_id = $2",
+  "query": "select tracking_allowed, structures_shared, show_threat_level,\n                  compact_signature_list,\n                  show_statics_first,\n                  route_preference,\n                  security_penalty,\n                  route_allow_time_status,\n                  route_allow_mass_status,\n                  route_use_evescout,\n                  route_use_wormholes,\n                  route_min_size,\n                  prompt_for_signature, preselect_signature, suggest_alias, copy_bookmark,\n                  track_capsules,\n                  follow_character, tracked_character_ids,\n                  killmail_filter,\n                  is_archived,\n                  (introduction_confirmed_at is not null) as \"introduction_confirmed!\",\n                  hidden_panels, layout_breakpoints,\n                  layout_override, is_pinned,\n                  background_image_path,\n                  background_image_mode\n           from map_user_settings where map_id = $1 and user_id = $2",
   "describe": {
     "columns": [
       {
@@ -227,6 +227,17 @@
       },
       {
         "ordinal": 16,
+        "name": "track_capsules",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "map_user_settings",
+            "name": "track_capsules"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
         "name": "follow_character",
         "type_info": "Bool",
         "origin": {
@@ -237,7 +248,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "tracked_character_ids",
         "type_info": "Int8Array",
         "origin": {
@@ -248,7 +259,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "killmail_filter",
         "type_info": {
           "Custom": {
@@ -271,7 +282,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "is_archived",
         "type_info": "Bool",
         "origin": {
@@ -282,13 +293,13 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "introduction_confirmed!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "hidden_panels",
         "type_info": "TextArray",
         "origin": {
@@ -299,7 +310,7 @@
         }
       },
       {
-        "ordinal": 22,
+        "ordinal": 23,
         "name": "layout_breakpoints",
         "type_info": "Jsonb",
         "origin": {
@@ -310,7 +321,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "layout_override",
         "type_info": {
           "Custom": {
@@ -331,7 +342,7 @@
         }
       },
       {
-        "ordinal": 24,
+        "ordinal": 25,
         "name": "is_pinned",
         "type_info": "Bool",
         "origin": {
@@ -342,7 +353,7 @@
         }
       },
       {
-        "ordinal": 25,
+        "ordinal": 26,
         "name": "background_image_path",
         "type_info": "Text",
         "origin": {
@@ -353,7 +364,7 @@
         }
       },
       {
-        "ordinal": 26,
+        "ordinal": 27,
         "name": "background_image_mode",
         "type_info": {
           "Custom": {
@@ -401,6 +412,7 @@
       false,
       false,
       false,
+      false,
       null,
       false,
       true,
@@ -410,5 +422,5 @@
       false
     ]
   },
-  "hash": "c4b28143406c2c60b09ab7e8d0ff50163499834a6e73d0395dc49ae374646aa2"
+  "hash": "9ad7c1671b378176768260c42146c8a9f1c1dd25afd1cd461d3876ca93876dfa"
 }

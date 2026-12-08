@@ -27,7 +27,13 @@
 
 	const hasLocation = $derived(scopes.some((s) => s.scope === LOCATION_SCOPE && s.granted));
 	const MAPPING = (
-		['tracking_allowed', 'prompt_for_signature', 'preselect_signature', 'suggest_alias'] as const
+		[
+			'tracking_allowed',
+			'prompt_for_signature',
+			'preselect_signature',
+			'suggest_alias',
+			'track_capsules',
+		] as const
 	).map((k) => AUTOMATION[k]);
 	const canManage = $derived(ctx.canManage);
 	// Sharing reads with whichever of the two permissions a character granted, so it is

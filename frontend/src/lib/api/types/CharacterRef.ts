@@ -14,6 +14,12 @@ is_preferred: boolean, online: boolean,
  */
 solar_system_id: number | null, 
 /**
+ * Flying a capsule, as far as the last look at their ship says. A pod that changes
+ * system has as likely woken up in a clone as taken a hole, so its jumps are not
+ * mapped.
+ */
+in_capsule: boolean, 
+/**
  * EVE refused this character's token (revoked, or rotated away), so it is not tracked
  * and cannot act until it logs in again.
  */

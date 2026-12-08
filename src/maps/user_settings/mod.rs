@@ -50,6 +50,9 @@ pub struct MapUserSettings {
     pub preselect_signature: bool,
     /// Prefill the jump dialog's alias from the chain's naming scheme.
     pub suggest_alias: bool,
+    /// Map this user's jumps while they fly a capsule too. Off, a pod that changes system
+    /// is taken for one that woke up in a clone.
+    pub track_capsules: bool,
     /// Put the new connection's bookmark on the clipboard once the jump is mapped.
     pub copy_bookmark: bool,
     /// Select the system this user's pilot is in as they fly, so the cards follow them.
@@ -137,6 +140,9 @@ pub struct UpdateMapUserSettings {
     pub suggest_alias: Option<bool>,
     #[serde(default)]
     #[ts(optional)]
+    pub track_capsules: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
     pub copy_bookmark: Option<bool>,
     #[serde(default)]
     #[ts(optional)]
@@ -196,6 +202,7 @@ impl Default for MapUserSettings {
             prompt_for_signature: true,
             preselect_signature: false,
             suggest_alias: true,
+            track_capsules: false,
             copy_bookmark: false,
             follow_character: false,
             tracked_character_ids: Vec::new(),
@@ -229,6 +236,7 @@ pub async fn load(db: &PgPool, map_id: i64, user_id: i64) -> Result<MapUserSetti
                   route_use_wormholes,
                   route_min_size,
                   prompt_for_signature, preselect_signature, suggest_alias, copy_bookmark,
+                  track_capsules,
                   follow_character, tracked_character_ids,
                   killmail_filter,
                   is_archived,
@@ -260,6 +268,7 @@ pub async fn load(db: &PgPool, map_id: i64, user_id: i64) -> Result<MapUserSetti
             prompt_for_signature: r.prompt_for_signature,
             preselect_signature: r.preselect_signature,
             suggest_alias: r.suggest_alias,
+            track_capsules: r.track_capsules,
             copy_bookmark: r.copy_bookmark,
             follow_character: r.follow_character,
             tracked_character_ids: r.tracked_character_ids,
@@ -337,6 +346,7 @@ pub async fn update(
              route_use_wormholes = coalesce($27, route_use_wormholes),
              structures_shared = coalesce($28, structures_shared),
              route_min_size = coalesce($29, route_min_size),
+             track_capsules = coalesce($30, track_capsules),
              updated_at = now()
            where map_id = $1 and user_id = $2"#,
         map_id,
@@ -368,6 +378,7 @@ pub async fn update(
         body.route_use_wormholes,
         body.structures_shared,
         body.route_min_size as Option<WormholeSize>,
+        body.track_capsules,
     )
     .execute(&mut *tx)
     .await?;

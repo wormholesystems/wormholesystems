@@ -15,7 +15,7 @@ export type UpdateMapUserSettings = { is_pinned?: boolean,
 /**
  * Absent leaves it; `null` goes back to following the map.
  */
-layout_override?: MapLayout | null, tracking_allowed?: boolean, structures_shared?: boolean, show_threat_level?: boolean, compact_signature_list?: boolean, show_statics_first?: boolean, route_preference?: RoutePreference, security_penalty?: number, route_allow_time_status?: TimeStatus, route_allow_mass_status?: MassStatus, route_use_evescout?: boolean, route_use_wormholes?: boolean, route_min_size?: WormholeSize, prompt_for_signature?: boolean, preselect_signature?: boolean, suggest_alias?: boolean, copy_bookmark?: boolean, follow_character?: boolean, 
+layout_override?: MapLayout | null, tracking_allowed?: boolean, structures_shared?: boolean, show_threat_level?: boolean, compact_signature_list?: boolean, show_statics_first?: boolean, route_preference?: RoutePreference, security_penalty?: number, route_allow_time_status?: TimeStatus, route_allow_mass_status?: MassStatus, route_use_evescout?: boolean, route_use_wormholes?: boolean, route_min_size?: WormholeSize, prompt_for_signature?: boolean, preselect_signature?: boolean, suggest_alias?: boolean, track_capsules?: boolean, copy_bookmark?: boolean, follow_character?: boolean, 
 /**
  * Replaces the set; every id must be one of the caller's characters.
  */

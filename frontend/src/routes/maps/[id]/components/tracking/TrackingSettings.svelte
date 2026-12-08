@@ -27,6 +27,7 @@
 			'prompt_for_signature',
 			'preselect_signature',
 			'suggest_alias',
+			'track_capsules',
 			'copy_bookmark',
 			'follow_character',
 		] as const

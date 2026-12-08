@@ -58,6 +58,9 @@ pub struct CharacterStatus {
     pub ship_type: Option<String>,
 }
 
+/// The ship types that are a capsule: the plain one and the Genolution.
+const CAPSULES: [i64; 2] = [670, 33328];
+
 /// One of the user's characters, for the switcher.
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[ts(export)]
@@ -75,6 +78,10 @@ pub struct CharacterRef {
     /// Where the character is right now, when online and tracked. Drives the paste
     /// system-mismatch warning.
     pub solar_system_id: Option<i64>,
+    /// Flying a capsule, as far as the last look at their ship says. A pod that changes
+    /// system has as likely woken up in a clone as taken a hole, so its jumps are not
+    /// mapped.
+    pub in_capsule: bool,
     /// EVE refused this character's token (revoked, or rotated away), so it is not tracked
     /// and cannot act until it logs in again.
     pub needs_login: bool,
@@ -154,6 +161,7 @@ pub async fn list(pool: &PgPool, actor: Actor) -> Result<Vec<CharacterRef>> {
     let rows = sqlx::query!(
         r#"select c.id, c.name, c.is_preferred, coalesce(s.online, false) as "online!",
                   case when s.online then s.solar_system_id end as "solar_system_id?",
+                  coalesce(s.online and s.ship_type_id = any($2), false) as "in_capsule!",
                   exists (select 1 from esi_tokens t
                           where t.character_id = c.id and t.rejected_at is not null)
                       as "needs_login!"
@@ -161,6 +169,7 @@ pub async fn list(pool: &PgPool, actor: Actor) -> Result<Vec<CharacterRef>> {
            left join character_status s on s.character_id = c.id
            where c.user_id = $1 order by c.name"#,
         actor.user_id,
+        &CAPSULES,
     )
     .fetch_all(pool)
     .await?;
@@ -197,6 +206,7 @@ pub async fn list(pool: &PgPool, actor: Actor) -> Result<Vec<CharacterRef>> {
             is_preferred: r.is_preferred,
             online: r.online,
             solar_system_id: r.solar_system_id,
+            in_capsule: r.in_capsule,
             needs_login: r.needs_login,
             desktop_map_id: crate::pilots::desktop::mapping_on(r.id),
         })

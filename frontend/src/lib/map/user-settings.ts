@@ -4,6 +4,7 @@
 import ClipboardIcon from '@lucide/svelte/icons/clipboard';
 import CrosshairIcon from '@lucide/svelte/icons/crosshair';
 import EyeIcon from '@lucide/svelte/icons/eye';
+import EggIcon from '@lucide/svelte/icons/egg';
 import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 import SignatureIcon from '@lucide/svelte/icons/scan-line';
 import TagIcon from '@lucide/svelte/icons/tag';
@@ -23,6 +24,7 @@ export type AutomationKey =
 	| 'prompt_for_signature'
 	| 'preselect_signature'
 	| 'suggest_alias'
+	| 'track_capsules'
 	| 'copy_bookmark'
 	| 'follow_character';
 
@@ -94,6 +96,17 @@ export const AUTOMATION: Record<AutomationKey, AutomationSetting> = {
 			'way by everyone on the map.',
 		icon: TagIcon,
 		default: true,
+		needs: 'tracking_allowed',
+	},
+	track_capsules: {
+		key: 'track_capsules',
+		label: 'Map my jumps in a pod',
+		hint: 'Off, a pod that changes system is not mapped: it may have woken up in a clone.',
+		body:
+			'Off, nothing is mapped while you fly a capsule, so dying or self-destructing does ' +
+			'not draw a hole to your clone station. Turn it on to map holes you scout in a pod.',
+		icon: EggIcon,
+		default: false,
 		needs: 'tracking_allowed',
 	},
 	copy_bookmark: {
