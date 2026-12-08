@@ -19,7 +19,7 @@ use sqlx::PgPool;
 use super::access::require_role;
 use super::command::Tx;
 use super::error::{MapError, Result};
-use super::{Actor, ConnectionType, MassStatus, Role, TimeStatus};
+use super::{Actor, ConnectionType, MassStatus, Role, TimeStatus, WormholeSize};
 use crate::realtime::MapEvent;
 
 /// More than fits in the bar is more than anyone keeps track of.
@@ -57,6 +57,8 @@ pub struct TabEdge {
     pub kind: ConnectionType,
     pub mass_status: Option<MassStatus>,
     pub time_status: Option<TimeStatus>,
+    /// The biggest ship class it takes, once anyone has said.
+    pub size: Option<WormholeSize>,
 }
 
 /// The map a tab belongs to: itself, when it is not a tab.
@@ -109,7 +111,7 @@ pub async fn elsewhere(pool: &PgPool, map_id: i64) -> Result<Vec<TabNetwork>> {
     .await?;
     let edges = sqlx::query!(
         r#"select c.map_id as "map_id!", f.solar_system_id as "from!", t.solar_system_id as "to!",
-                  c.type as "kind!", c.mass_status, c.time_status
+                  c.type as "kind!", c.mass_status, c.time_status, c.size
            from tab_connections c
            join maps m on m.id = c.map_id
            join map_solar_systems f on f.id = c.from_system
@@ -145,6 +147,7 @@ pub async fn elsewhere(pool: &PgPool, map_id: i64) -> Result<Vec<TabNetwork>> {
                 kind: row.kind,
                 mass_status: row.mass_status,
                 time_status: row.time_status,
+                size: row.size,
             });
         }
     }
