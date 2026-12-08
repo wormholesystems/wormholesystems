@@ -301,11 +301,13 @@ export class MapState {
 	private securityPenalty = $derived(this.userSettings?.security_penalty ?? 50);
 	private allowTimeStatus = $derived(this.userSettings?.route_allow_time_status ?? 'critical');
 	private allowMassStatus = $derived(this.userSettings?.route_allow_mass_status ?? 'reduced');
+	private minSize = $derived(this.userSettings?.route_min_size ?? 'small');
 	routingSettings = $derived<RoutingSettings>({
 		preference: this.routePreference,
 		securityPenalty: this.securityPenalty,
 		allowTimeStatus: this.allowTimeStatus,
 		allowMassStatus: this.allowMassStatus,
+		minSize: this.minSize,
 	});
 	useEveScout = $derived(this.userSettings?.route_use_evescout ?? false);
 	useWormholes = $derived(this.userSettings?.route_use_wormholes ?? true);

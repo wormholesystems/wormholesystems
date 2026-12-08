@@ -47,6 +47,7 @@ export function elsewhereEdges(
 					via: 'wormhole',
 					mass: c.mass_status,
 					time: c.time_status,
+					size: c.size,
 				});
 			} else {
 				edges.push({

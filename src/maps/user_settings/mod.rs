@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
 use super::error::{MapError, Result};
-use super::{BackgroundMode, KillmailScope, MapLayout, MassStatus, RoutePreference, TimeStatus};
+use super::{
+    BackgroundMode, KillmailScope, MapLayout, MassStatus, RoutePreference, TimeStatus, WormholeSize,
+};
 use panels::{PanelLayouts, validate_layouts};
 
 /// A user's per-map preferences.
@@ -39,6 +41,9 @@ pub struct MapUserSettings {
     pub route_use_evescout: bool,
     /// Whether the chain's own holes are route edges. Off routes over stargates alone.
     pub route_use_wormholes: bool,
+    /// The smallest wormhole still routed through, for the ship flown: `small` takes every
+    /// hole. One nobody has sized yet is taken whatever this says.
+    pub route_min_size: WormholeSize,
     /// Ask which signature was jumped, rather than mapping the hole unlinked.
     pub prompt_for_signature: bool,
     /// Open that prompt with the likeliest signature already chosen.
@@ -120,6 +125,9 @@ pub struct UpdateMapUserSettings {
     pub route_use_wormholes: Option<bool>,
     #[serde(default)]
     #[ts(optional)]
+    pub route_min_size: Option<WormholeSize>,
+    #[serde(default)]
+    #[ts(optional)]
     pub prompt_for_signature: Option<bool>,
     #[serde(default)]
     #[ts(optional)]
@@ -184,6 +192,7 @@ impl Default for MapUserSettings {
             route_allow_mass_status: MassStatus::Reduced,
             route_use_evescout: false,
             route_use_wormholes: true,
+            route_min_size: WormholeSize::Small,
             prompt_for_signature: true,
             preselect_signature: false,
             suggest_alias: true,
@@ -218,6 +227,7 @@ pub async fn load(db: &PgPool, map_id: i64, user_id: i64) -> Result<MapUserSetti
                   route_allow_mass_status,
                   route_use_evescout,
                   route_use_wormholes,
+                  route_min_size,
                   prompt_for_signature, preselect_signature, suggest_alias, copy_bookmark,
                   follow_character, tracked_character_ids,
                   killmail_filter,
@@ -246,6 +256,7 @@ pub async fn load(db: &PgPool, map_id: i64, user_id: i64) -> Result<MapUserSetti
             route_allow_mass_status: r.route_allow_mass_status,
             route_use_evescout: r.route_use_evescout,
             route_use_wormholes: r.route_use_wormholes,
+            route_min_size: r.route_min_size,
             prompt_for_signature: r.prompt_for_signature,
             preselect_signature: r.preselect_signature,
             suggest_alias: r.suggest_alias,
@@ -325,6 +336,7 @@ pub async fn update(
              preselect_signature = coalesce($26, preselect_signature),
              route_use_wormholes = coalesce($27, route_use_wormholes),
              structures_shared = coalesce($28, structures_shared),
+             route_min_size = coalesce($29, route_min_size),
              updated_at = now()
            where map_id = $1 and user_id = $2"#,
         map_id,
@@ -355,6 +367,7 @@ pub async fn update(
         body.preselect_signature,
         body.route_use_wormholes,
         body.structures_shared,
+        body.route_min_size as Option<WormholeSize>,
     )
     .execute(&mut *tx)
     .await?;

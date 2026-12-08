@@ -10094,6 +10094,7 @@
           "route_allow_mass_status",
           "route_use_evescout",
           "route_use_wormholes",
+          "route_min_size",
           "prompt_for_signature",
           "preselect_signature",
           "suggest_alias",
@@ -10188,6 +10189,10 @@
           "route_allow_time_status": {
             "$ref": "#/components/schemas/TimeStatus",
             "description": "Worst wormhole lifetime still routed through."
+          },
+          "route_min_size": {
+            "$ref": "#/components/schemas/WormholeSize",
+            "description": "The smallest wormhole still routed through, for the ship flown: `small` takes every\nhole. One nobody has sized yet is taken whatever this says."
           },
           "route_preference": {
             "$ref": "#/components/schemas/RoutePreference"
@@ -13077,6 +13082,17 @@
               }
             ]
           },
+          "size": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WormholeSize",
+                "description": "The biggest ship class it takes, once anyone has said."
+              }
+            ]
+          },
           "time_status": {
             "oneOf": [
               {
@@ -13600,6 +13616,16 @@
               },
               {
                 "$ref": "#/components/schemas/TimeStatus"
+              }
+            ]
+          },
+          "route_min_size": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WormholeSize"
               }
             ]
           },

@@ -67,6 +67,17 @@ describe('findRoute', () => {
 		expect(path(findRoute(graph(LINE, [expired]), 1, 5, anything))).toEqual([1, 5]);
 	});
 
+	it('leaves out a hole the ship does not fit, and takes one nobody has sized', () => {
+		const hole = (size: DynamicEdge['size']): DynamicEdge[] => [
+			{ a: 1, b: 5, via: 'wormhole', mass: null, time: null, size },
+		];
+		const cruiser = settings({ minSize: 'medium' });
+		expect(findRoute(graph(LINE, hole('small')), 1, 5, cruiser)?.jumps).toBe(4);
+		expect(findRoute(graph(LINE, hole('large')), 1, 5, cruiser)?.jumps).toBe(1);
+		expect(findRoute(graph(LINE, hole(null)), 1, 5, cruiser)?.jumps).toBe(1);
+		expect(findRoute(graph(LINE, hole('small')), 1, 5, settings())?.jumps).toBe(1);
+	});
+
 	it('routes around a system the viewer has ignored', () => {
 		const detour: [number, number][] = [...LINE, [2, 9], [9, 4]];
 		const found = findRoute(graph(detour), 1, 5, settings(), new Set([3]));

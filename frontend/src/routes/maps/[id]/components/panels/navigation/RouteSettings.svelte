@@ -15,6 +15,7 @@
 		ROUTE_LIFETIMES,
 		ROUTE_MASSES,
 		ROUTE_PREFS,
+		ROUTE_SIZES,
 		routeChoicePatch,
 		type RouteChoiceField,
 		type RouteOption,
@@ -35,6 +36,7 @@
 	const PREFS = ROUTE_PREFS.map(short);
 	const LIFETIMES = ROUTE_LIFETIMES.map(short);
 	const MASSES = ROUTE_MASSES.map(short);
+	const SIZES = ROUTE_SIZES.map(short);
 
 	let savingPreviews = $state(false);
 	async function setRoutePreviews(on: boolean) {
@@ -129,6 +131,7 @@
 			settings?.route_allow_mass_status ?? 'reduced',
 			'route_allow_mass_status',
 		)}
+		{@render options('Wormhole Size', SIZES, settings?.route_min_size ?? 'small', 'route_min_size')}
 		<label class="flex items-center justify-between gap-2 text-xs">
 			Use chain connections
 			<Switch

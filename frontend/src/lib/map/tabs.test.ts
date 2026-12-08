@@ -23,6 +23,7 @@ const elsewhere: TabNetwork[] = [
 				kind: 'wormhole',
 				mass_status: 'reduced',
 				time_status: 'eol',
+				size: null,
 			},
 			{
 				from_solar_system_id: JITA,
@@ -30,6 +31,7 @@ const elsewhere: TabNetwork[] = [
 				kind: 'stargate',
 				mass_status: null,
 				time_status: null,
+				size: null,
 			},
 		],
 	},
@@ -69,7 +71,7 @@ describe('the tab in the address', () => {
 describe('what the other tabs draw', () => {
 	it('adds their connections to the routes, under the same switches as this tab', () => {
 		expect(elsewhereEdges(elsewhere, true)).toEqual([
-			{ a: THERA, b: JITA, via: 'wormhole', mass: 'reduced', time: 'eol' },
+			{ a: THERA, b: JITA, via: 'wormhole', mass: 'reduced', time: 'eol', size: null },
 			{ a: JITA, b: AMARR, via: 'stargate', mass: null, time: null },
 		]);
 		// Wormholes switched off leaves the drawn gate jumps, as it does here.

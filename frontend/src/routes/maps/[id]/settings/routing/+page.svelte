@@ -6,6 +6,7 @@
 		ROUTE_LIFETIMES,
 		ROUTE_MASSES,
 		ROUTE_PREFS,
+		ROUTE_SIZES,
 		routeChoicePatch,
 		type RouteChoiceField,
 		type RouteOption,
@@ -36,10 +37,12 @@
 	const PREFERENCES = ROUTE_PREFS.map(full);
 	const LIFETIMES = ROUTE_LIFETIMES.map(full);
 	const MASSES = ROUTE_MASSES.map(full);
+	const SIZES = ROUTE_SIZES.map(full);
 
 	const preference = $derived(settings?.route_preference ?? 'shorter');
 	const lifetime = $derived(settings?.route_allow_time_status ?? 'critical');
 	const mass = $derived(settings?.route_allow_mass_status ?? 'reduced');
+	const size = $derived(settings?.route_min_size ?? 'small');
 	const penalty = $derived(settings?.security_penalty ?? 50);
 </script>
 
@@ -130,6 +133,16 @@
 			>
 				{#snippet control()}
 					{@render picker(MASSES, mass, 'route_allow_mass_status', 'route-mass')}
+				{/snippet}
+			</SettingRow>
+
+			<SettingRow
+				id="route-size"
+				label="Wormholes to route through, by size"
+				description="Pick the ship you fly and routes leave out the holes it does not fit through. A hole nobody has sized yet is still offered."
+			>
+				{#snippet control()}
+					{@render picker(SIZES, size, 'route_min_size', 'route-size')}
 				{/snippet}
 			</SettingRow>
 

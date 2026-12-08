@@ -57,7 +57,7 @@ describe('chainEdges', () => {
 		];
 		expect(chainEdges(SYSTEMS, [], null)).toEqual([]);
 		expect(chainEdges(SYSTEMS, [], scout)).toEqual([
-			{ a: 31000005, b: 30000142, via: 'evescout', mass: 'reduced', time: 'eol' },
+			{ a: 31000005, b: 30000142, via: 'evescout', mass: 'reduced', time: 'eol', size: null },
 		]);
 	});
 
@@ -71,7 +71,7 @@ describe('chainEdges', () => {
 			} as EveScoutConnection,
 		];
 		expect(chainEdges(SYSTEMS, [conn(10, 1, 2)], scout, false)).toEqual([
-			{ a: 31000005, b: 30000142, via: 'evescout', mass: 'stable', time: 'stable' },
+			{ a: 31000005, b: 30000142, via: 'evescout', mass: 'stable', time: 'stable', size: null },
 		]);
 	});
 });

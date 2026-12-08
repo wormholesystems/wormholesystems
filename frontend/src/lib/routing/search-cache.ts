@@ -8,7 +8,7 @@ import { RouteSearch, type RouteGraph, type RoutingSettings } from './algorithm'
 const KEEP = 8;
 
 function settingsKey(settings: RoutingSettings): string {
-	return `${settings.preference}|${settings.securityPenalty}|${settings.allowTimeStatus}|${settings.allowMassStatus}`;
+	return `${settings.preference}|${settings.securityPenalty}|${settings.allowTimeStatus}|${settings.allowMassStatus}|${settings.minSize ?? 'small'}`;
 }
 
 export class RouteSearchCache {

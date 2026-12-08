@@ -406,6 +406,7 @@ mod tests {
             kind: ConnectionKind::Wormhole,
             mass_status: None,
             time_status: None,
+            size: None,
             preserve_mass: false,
             created_at: None,
         }
@@ -480,6 +481,7 @@ mod tests {
                 security: -1.0,
                 wormhole_class_id: Some(self.class),
                 region: String::new(),
+                sovereignty: None,
             }))
         }
 

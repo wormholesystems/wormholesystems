@@ -5,6 +5,7 @@
 
 import type { MassStatus } from '$lib/api/types/MassStatus';
 import type { TimeStatus } from '$lib/api/types/TimeStatus';
+import type { WormholeSize } from '$lib/api/types/WormholeSize';
 import { ccpRoundSecurity } from '$lib/security';
 
 export type RoutePreference = 'shorter' | 'safer' | 'less_secure';
@@ -29,6 +30,8 @@ export interface RoutingSettings {
 	allowTimeStatus: TimeStatus;
 	/** Worst wormhole mass still traversed (`stable` < `reduced` < `critical`). */
 	allowMassStatus: MassStatus;
+	/** Smallest wormhole still traversed; absent or `small` takes every hole. */
+	minSize?: WormholeSize;
 }
 
 export interface DynamicEdge {
@@ -37,6 +40,8 @@ export interface DynamicEdge {
 	via: RouteVia;
 	mass: MassStatus | null;
 	time: TimeStatus | null;
+	/** The biggest ship class it takes; absent or null when nobody has said. */
+	size?: WormholeSize | null;
 }
 
 export const ZARZAKH_SYSTEM_ID = 30100000;
@@ -44,7 +49,13 @@ export const ZARZAKH_SYSTEM_ID = 30100000;
 type Adjacency = Map<number, number[]>;
 type DynamicAdjacency = Map<
 	number,
-	{ to: number; via: RouteVia; mass: MassStatus | null; time: TimeStatus | null }[]
+	{
+		to: number;
+		via: RouteVia;
+		mass: MassStatus | null;
+		time: TimeStatus | null;
+		size: WormholeSize | null;
+	}[]
 >;
 
 export interface RouteGraph {
@@ -75,7 +86,7 @@ export function buildDynamicAdjacency(edges: DynamicEdge[]): DynamicAdjacency {
 	const add = (from: number, to: number, e: DynamicEdge) => {
 		if (from === to) return;
 		const list = adj.get(from) ?? [];
-		list.push({ to, via: e.via, mass: e.mass, time: e.time });
+		list.push({ to, via: e.via, mass: e.mass, time: e.time, size: e.size ?? null });
 		adj.set(from, list);
 	};
 	for (const e of edges) {
@@ -90,13 +101,17 @@ const TIME_RANK = { stable: 0, eol: 1, critical: 2, expired: 3 } satisfies Recor
 	number
 >;
 const MASS_RANK = { stable: 0, reduced: 1, critical: 2 } satisfies Record<MassStatus, number>;
+const SIZE_RANK = { small: 0, medium: 1, large: 2, xl: 3 } satisfies Record<WormholeSize, number>;
 
 /** Whether a wormhole/EVE Scout edge passes the tolerance settings (null = healthy). */
 function edgeAllowed(
 	settings: RoutingSettings,
 	mass: MassStatus | null,
 	time: TimeStatus | null,
+	size: WormholeSize | null,
 ): boolean {
+	// A hole nobody has sized is taken: leaving it out would hide most of a fresh chain.
+	if (size !== null && SIZE_RANK[size] < SIZE_RANK[settings.minSize ?? 'small']) return false;
 	return (
 		TIME_RANK[time ?? 'stable'] <= TIME_RANK[settings.allowTimeStatus] &&
 		MASS_RANK[mass ?? 'stable'] <= MASS_RANK[settings.allowMassStatus]
@@ -203,7 +218,7 @@ function relax(
 		};
 		for (const next of graph.stargates.get(current.id) ?? []) step(next, 'stargate');
 		for (const edge of graph.dynamic.get(current.id) ?? []) {
-			if (edgeAllowed(settings, edge.mass, edge.time)) step(edge.to, edge.via);
+			if (edgeAllowed(settings, edge.mass, edge.time, edge.size)) step(edge.to, edge.via);
 		}
 	}
 	return { dist, prev };

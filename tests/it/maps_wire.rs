@@ -241,6 +241,7 @@ fn map_view_round_trips() {
                 kind: ConnectionType::Wormhole,
                 mass_status: None,
                 time_status: Some(TimeStatus::Eol),
+                size: None,
             }],
         }],
     };

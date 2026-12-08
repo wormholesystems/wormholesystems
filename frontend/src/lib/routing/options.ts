@@ -5,6 +5,7 @@
 import type { MassStatus } from '$lib/api/types/MassStatus';
 import type { RoutePreference } from '$lib/api/types/RoutePreference';
 import type { TimeStatus } from '$lib/api/types/TimeStatus';
+import type { WormholeSize } from '$lib/api/types/WormholeSize';
 import type { UpdateMapUserSettings } from '$lib/api/types/UpdateMapUserSettings';
 import { oneOf } from '$lib/lookup';
 
@@ -97,9 +98,41 @@ export const ROUTE_MASSES: RouteOption<MassStatus>[] = [
 	},
 ];
 
-/** The three route settings picked from a list. */
+// By the ship flown: what is picked is the smallest hole a route may still take.
+export const ROUTE_SIZES: RouteOption<WormholeSize>[] = [
+	{
+		value: 'small',
+		label: 'Any size',
+		hint: 'Frigates and destroyers fit every hole',
+		shortLabel: 'Any',
+		shortHint: 'frigate',
+	},
+	{
+		value: 'medium',
+		label: 'Medium and up',
+		hint: 'Cruisers and battlecruisers: no frigate holes',
+		shortLabel: 'Medium',
+		shortHint: 'cruiser',
+	},
+	{
+		value: 'large',
+		label: 'Large and up',
+		hint: 'Battleships: no frigate or medium holes',
+		shortLabel: 'Large',
+		shortHint: 'battleship',
+	},
+	{
+		value: 'xl',
+		label: 'Very large only',
+		hint: 'Freighters and capitals',
+		shortLabel: 'Very large',
+		shortHint: 'capital',
+	},
+];
+
+/** The route settings picked from a list. */
 export type RouteChoiceField =
-	'route_preference' | 'route_allow_time_status' | 'route_allow_mass_status';
+	'route_preference' | 'route_allow_time_status' | 'route_allow_mass_status' | 'route_min_size';
 
 /**
  * The settings patch for a value a route picker handed back, or null when it is not one of
@@ -127,6 +160,10 @@ export function routeChoicePatch(
 		case 'route_allow_mass_status': {
 			const v = pick(ROUTE_MASSES);
 			return v ? { route_allow_mass_status: v } : null;
+		}
+		case 'route_min_size': {
+			const v = pick(ROUTE_SIZES);
+			return v ? { route_min_size: v } : null;
 		}
 	}
 }

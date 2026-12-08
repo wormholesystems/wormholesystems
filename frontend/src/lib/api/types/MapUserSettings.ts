@@ -6,6 +6,7 @@ import type { MapLayout } from "./MapLayout";
 import type { MassStatus } from "./MassStatus";
 import type { RoutePreference } from "./RoutePreference";
 import type { TimeStatus } from "./TimeStatus";
+import type { WormholeSize } from "./WormholeSize";
 
 /**
  * A user's per-map preferences.
@@ -31,6 +32,11 @@ route_allow_mass_status: MassStatus, route_use_evescout: boolean,
  * Whether the chain's own holes are route edges. Off routes over stargates alone.
  */
 route_use_wormholes: boolean, 
+/**
+ * The smallest wormhole still routed through, for the ship flown: `small` takes every
+ * hole. One nobody has sized yet is taken whatever this says.
+ */
+route_min_size: WormholeSize, 
 /**
  * Ask which signature was jumped, rather than mapping the hole unlinked.
  */

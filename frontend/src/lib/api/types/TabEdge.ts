@@ -2,9 +2,14 @@
 import type { ConnectionType } from "./ConnectionType";
 import type { MassStatus } from "./MassStatus";
 import type { TimeStatus } from "./TimeStatus";
+import type { WormholeSize } from "./WormholeSize";
 
 /**
  * A connection on another tab, by the systems it joins rather than by placements this
  * tab has never heard of.
  */
-export type TabEdge = { from_solar_system_id: number, to_solar_system_id: number, kind: ConnectionType, mass_status: MassStatus | null, time_status: TimeStatus | null, };
+export type TabEdge = { from_solar_system_id: number, to_solar_system_id: number, kind: ConnectionType, mass_status: MassStatus | null, time_status: TimeStatus | null, 
+/**
+ * The biggest ship class it takes, once anyone has said.
+ */
+size: WormholeSize | null, };

@@ -16,10 +16,12 @@ mod instance;
 mod jump;
 #[cfg(not(target_os = "linux"))]
 mod native;
+mod near;
 mod overlay;
 mod plan;
 #[cfg(any(target_os = "linux", windows))]
 mod popover;
+mod routing;
 mod scan;
 mod sigs;
 mod snap;

@@ -7,6 +7,7 @@ import type { MapConnection } from '$lib/api/types/MapConnection';
 import type { MapSystemView } from '$lib/api/types/MapSystemView';
 import type { MassStatus } from '$lib/api/types/MassStatus';
 import type { TimeStatus } from '$lib/api/types/TimeStatus';
+import type { WormholeSize } from '$lib/api/types/WormholeSize';
 import type { DynamicEdge } from '$lib/routing/algorithm';
 
 /** Placement id -> solar system id, for the placements that are real systems. */
@@ -17,6 +18,14 @@ function placementSystems(systems: MapSystemView[]): Map<number, number> {
 	}
 	return out;
 }
+
+/** EVE Scout's ship classes in the map's own sizes. */
+const EVE_SCOUT_SIZE: Record<string, WormholeSize | undefined> = {
+	frigate: 'small',
+	medium: 'medium',
+	large: 'large',
+	capital: 'xl',
+};
 
 /**
  * The chain's own edges, ready for [`buildDynamicAdjacency`]. Ghosts are left out: a hole
@@ -40,7 +49,14 @@ export function chainEdges(
 		if (a === undefined || b === undefined || a === b) continue;
 		if (c.kind === 'wormhole') {
 			if (!useWormholes) continue;
-			edges.push({ a, b, via: 'wormhole', mass: c.mass_status, time: c.time_status });
+			edges.push({
+				a,
+				b,
+				via: 'wormhole',
+				mass: c.mass_status,
+				time: c.time_status,
+				size: c.size,
+			});
 		} else {
 			edges.push({ a, b, via: 'stargate', mass: null, time: null });
 		}
@@ -52,6 +68,7 @@ export function chainEdges(
 			via: 'evescout',
 			mass: e.mass_status as MassStatus,
 			time: e.time_status as TimeStatus,
+			size: EVE_SCOUT_SIZE[e.max_ship_size ?? ''] ?? null,
 		});
 	}
 	return edges;
@@ -62,7 +79,14 @@ export function sameEdges(a: DynamicEdge[], b: DynamicEdge[]): boolean {
 	if (a.length !== b.length) return false;
 	return a.every((x, i) => {
 		const y = b[i];
-		return x.a === y.a && x.b === y.b && x.via === y.via && x.mass === y.mass && x.time === y.time;
+		return (
+			x.a === y.a &&
+			x.b === y.b &&
+			x.via === y.via &&
+			x.mass === y.mass &&
+			x.time === y.time &&
+			(x.size ?? null) === (y.size ?? null)
+		);
 	});
 }
 
