@@ -35,6 +35,7 @@ export const NODE_GAP_CELLS = 1;
  * The first free, grid-snapped slot at/after `base`: beside it, then down that column.
  * Free means [`NODE_GAP_CELLS`] of clear space, not merely non-overlapping. Holes off one
  * system are siblings, so they stack down the column and only move right when it is full.
+ * With no room that way, the nearest free slot in any direction.
  */
 export function freePosition(
 	systems: { position_x: number; position_y: number }[],
@@ -64,7 +65,23 @@ export function freePosition(
 			if (!crowded(x, y)) return { x, y };
 		}
 	}
-	return { x: bx, y: by };
+
+	// Nothing to the right or below, as in a corner of the canvas: the nearest free slot in
+	// any direction, on the same lattice. On top of the base only when the canvas is full.
+	let best: Vec2 = { x: bx, y: by };
+	let nearest = Infinity;
+	for (let column = -Math.floor(bx / stepX); snap(bx + column * stepX) <= maxX; column++) {
+		const x = snap(bx + column * stepX);
+		for (let row = -Math.floor(by / stepY); snap(by + row * stepY) <= maxY; row++) {
+			const y = snap(by + row * stepY);
+			const away = (x - bx) ** 2 + (y - by) ** 2;
+			if (away < nearest && !crowded(x, y)) {
+				best = { x, y };
+				nearest = away;
+			}
+		}
+	}
+	return best;
 }
 
 /** The placement id whose node bounds contain the world point, if any. */
