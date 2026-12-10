@@ -739,6 +739,7 @@ async fn swept_rows(pool: &PgPool, map_id: i64) -> Vec<serde_json::Value> {
                     order by t.id), '[]')
          from tab_connections t where map_id = $1",
         "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'updated_by' - 'wormhole_id'
+                    - 'seen_at'
                     order by t.id), '[]')
          from tab_signatures t where map_id = $1",
         "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' order by t.id), '[]')

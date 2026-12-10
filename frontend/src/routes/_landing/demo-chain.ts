@@ -146,6 +146,7 @@ export function demoSignature(fields: Partial<Signature> & Pick<Signature, 'sign
 		created_by: null,
 		updated_by: null,
 		...fields,
+		seen_at: fields.seen_at ?? fields.updated_at ?? hoursAgo(0),
 	} satisfies Signature;
 }
 

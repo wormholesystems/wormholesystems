@@ -74,6 +74,7 @@ pub(crate) async fn fetch(tx: &mut Tx<'_>, map_id: i64, signature_pk: i64) -> Re
                   signature_type_id, name, size, mass_status, time_status,
                   time_status_updated_at, connection_id,
                   created_at as "created_at!", updated_at as "updated_at!",
+                  seen_at as "seen_at!",
                   (select name from characters where id = created_by) as created_by,
                   (select name from characters where id = updated_by) as updated_by
            from tab_signatures where id = $1 and map_id = $2"#,

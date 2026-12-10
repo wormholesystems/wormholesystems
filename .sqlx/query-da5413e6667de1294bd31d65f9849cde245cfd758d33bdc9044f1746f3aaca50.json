@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "update signatures\n               set \"group\" = $1, signature_type_id = $2, name = $3, updated_at = now()\n               where id = $4",
+  "query": "update signatures\n               set \"group\" = $1, signature_type_id = $2, name = $3, seen_at = now(),\n                   updated_at = case\n                       when \"group\" is distinct from $1\n                         or signature_type_id is distinct from $2\n                         or name is distinct from $3\n                       then now() else updated_at end\n               where id = $4",
   "describe": {
     "columns": [],
     "parameters": {
@@ -30,5 +30,5 @@
     },
     "nullable": []
   },
-  "hash": "ca0adc9526626e2829fdcf6f6d9138ee21bd3f0a9f1c6dfbde9a64f10c9cd747"
+  "hash": "da5413e6667de1294bd31d65f9849cde245cfd758d33bdc9044f1746f3aaca50"
 }

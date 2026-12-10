@@ -53,6 +53,7 @@ pub struct PasteSignatures {
 /// - connection link: kept unless the paste recategorizes the row to a non-wormhole group
 /// - raw name: refreshed for sites, preserved for wormholes
 /// - `size` / `mass_status` / `time_status` / `created_at`: never touched
+/// - `seen_at`: now, for every row named; `updated_at` only for a row that changed
 pub async fn paste_signatures(pool: &PgPool, actor: Actor, cmd: PasteSignatures) -> Result<()> {
     run(pool, actor, cmd).await
 }
@@ -181,10 +182,16 @@ pub(in crate::maps) async fn apply_paste_signatures(
         );
 
         // A hole recategorized into a site lets go of its hole, and so of its link, by
-        // trigger; the connection itself stays on the map.
+        // trigger; the connection itself stays on the map. Every row named has been seen;
+        // only one the paste changed has been edited.
         sqlx::query!(
             r#"update signatures
-               set "group" = $1, signature_type_id = $2, name = $3, updated_at = now()
+               set "group" = $1, signature_type_id = $2, name = $3, seen_at = now(),
+                   updated_at = case
+                       when "group" is distinct from $1
+                         or signature_type_id is distinct from $2
+                         or name is distinct from $3
+                       then now() else updated_at end
                where id = $4"#,
             merged.group,
             merged.type_id,

@@ -59,7 +59,12 @@ pub struct Signature {
     /// Only `wormhole` sigs.
     pub connection_id: Option<i64>,
     pub created_at: DateTime<Utc>,
+    /// When it or its hole was last changed. A paste that names it without changing it
+    /// does not count.
     pub updated_at: DateTime<Utc>,
+    /// When it was last known to be there: scanned, named in a paste, or edited. What a
+    /// site's age runs from, and what it expires by.
+    pub seen_at: DateTime<Utc>,
     /// The character who scanned it, by name. `None` for one from before that was kept,
     /// and for a reader who is not shown pilots.
     pub created_by: Option<String>,

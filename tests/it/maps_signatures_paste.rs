@@ -620,13 +620,13 @@ async fn expiry_purges_stale_unlinked_signatures() {
     // Age everything past the wormhole cutoff, and the old site past the site cutoff.
     sqlx::query(
         "update signatures set created_at = now() - interval '4 days',
-                               updated_at = now() - interval '4 days'",
+                               seen_at = now() - interval '4 days'",
     )
     .execute(&pool)
     .await
     .unwrap();
     sqlx::query(
-        "update signatures set updated_at = now() - interval '8 days'
+        "update signatures set seen_at = now() - interval '8 days'
          where signature_id = 'SIT-OLD'",
     )
     .execute(&pool)
@@ -967,4 +967,58 @@ async fn a_signature_names_who_scanned_it_and_who_changed_it_last() {
     .unwrap();
     undo(&pool, other, w.map_id).await;
     assert_eq!(authors(&pool, w.map_id, "WHX-001").await.0, Some(1001));
+}
+
+/// A paste that names a site without changing it says it is still there and nothing more:
+/// when it was scanned and when it was last edited stay as they were. One that changes it
+/// is an edit.
+#[tokio::test]
+async fn a_paste_that_changes_nothing_only_marks_the_signature_seen() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    seed_catalog(&pool).await;
+    place(&pool, w.owner, w.map_id, SYS_A).await;
+    let pasted = |name: &str| PasteSignatures {
+        map_id: w.map_id,
+        solar_system_id: SYS_A,
+        signatures: vec![PastedSignature {
+            signature_id: "DAT-001".into(),
+            group: Some(SignatureGroup::Data),
+            signature_type_id: None,
+            name: Some(name.into()),
+        }],
+    };
+    paste_signatures(&pool, w.owner, pasted("Central Guristas Survey Site"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "update signatures set created_at = now() - interval '2 days',
+                               updated_at = now() - interval '2 days',
+                               seen_at = now() - interval '2 days'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let before = sig_by_id(&pool, w.owner, w.map_id, "DAT-001")
+        .await
+        .unwrap();
+
+    paste_signatures(&pool, w.owner, pasted("Central Guristas Survey Site"))
+        .await
+        .unwrap();
+    let confirmed = sig_by_id(&pool, w.owner, w.map_id, "DAT-001")
+        .await
+        .unwrap();
+    assert_eq!(confirmed.created_at, before.created_at);
+    assert_eq!(confirmed.updated_at, before.updated_at);
+    assert!(confirmed.seen_at > before.seen_at);
+
+    paste_signatures(&pool, w.owner, pasted("Central Guristas Command Center"))
+        .await
+        .unwrap();
+    let changed = sig_by_id(&pool, w.owner, w.map_id, "DAT-001")
+        .await
+        .unwrap();
+    assert_eq!(changed.created_at, before.created_at);
+    assert!(changed.updated_at > before.updated_at);
 }

@@ -20,18 +20,17 @@
 		now: number;
 	} = $props();
 
-	// Wormhole ages run from creation (earliest of signature or connection); sites from the
-	// last update.
-	const baseDate = $derived.by(() => {
-		if (sig.group === 'wormhole') {
-			const times = [Date.parse(sig.created_at)];
-			if (connection) times.push(Date.parse(connection.created_at));
-			return Math.min(...times);
-		}
-		return Date.parse(sig.updated_at);
+	// A hole is as old as the earlier of its signature and its connection.
+	const created = $derived.by(() => {
+		const times = [Date.parse(sig.created_at)];
+		if (sig.group === 'wormhole' && connection) times.push(Date.parse(connection.created_at));
+		return Math.min(...times);
 	});
 
-	const ago = $derived(timeAgoShort(baseDate, new Date(now)));
+	// A wormhole's age runs from creation, since it dies on a clock. A site's runs from when
+	// it was last seen: a paste that names it says it is still there.
+	const isWormhole = $derived(sig.group === 'wormhole');
+	const ago = $derived(timeAgoShort(isWormhole ? created : Date.parse(sig.seen_at), new Date(now)));
 
 	const lifetime = $derived(
 		sig.time_status && sig.time_status !== 'stable'
@@ -77,7 +76,11 @@
 	<Tooltip.Content>
 		<div class="grid grid-cols-[auto_auto] gap-x-2 gap-y-0.5 text-xs">
 			<span class="font-semibold">Created</span>
-			<span>{utcShort(baseDate)}{sig.created_by ? ` · ${sig.created_by}` : ''}</span>
+			<span>{utcShort(created)}{sig.created_by ? ` · ${sig.created_by}` : ''}</span>
+			{#if !isWormhole}
+				<span class="font-semibold">Last seen</span>
+				<span>{utcShort(sig.seen_at)}</span>
+			{/if}
 			<span class="font-semibold">Edited</span>
 			<span>{utcShort(sig.updated_at)}{sig.updated_by ? ` · ${sig.updated_by}` : ''}</span>
 			{#if lifetime && lifetime !== 'stable'}

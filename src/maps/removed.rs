@@ -284,7 +284,7 @@ async fn restore_signatures(
     Ok(sqlx::query_scalar!(
         r#"insert into signatures
                (id, map_id, solar_system_id, signature_id, "group", signature_type_id, name,
-                wormhole_id, created_at, updated_at, created_by, updated_by)
+                wormhole_id, created_at, updated_at, seen_at, created_by, updated_by)
            overriding system value
            select r.id, r.map_id, r.solar_system_id, r.signature_id, r."group",
                   r.signature_type_id, r.name,
@@ -293,7 +293,7 @@ async fn restore_signatures(
                            where o.wormhole_id = r.wormhole_id
                              and o.solar_system_id = r.solar_system_id)
                        then null else r.wormhole_id end,
-                  r.created_at, r.updated_at, r.created_by, r.updated_by
+                  r.created_at, r.updated_at, r.seen_at, r.created_by, r.updated_by
            from removed_signatures r
            where r.map_id = map_root($1) and r.solar_system_id = any($2)
              and ($3::text[] is null or r.signature_id = any($3))
@@ -426,7 +426,7 @@ pub async fn expire_removed(pool: &PgPool) -> Result<u64> {
     let signatures = sqlx::query!(
         r#"delete from removed_signatures
            where ("group" = 'wormhole' and created_at < now() - interval '3 days')
-              or ("group" <> 'wormhole' and updated_at < now() - interval '7 days')
+              or ("group" <> 'wormhole' and seen_at < now() - interval '7 days')
               or removed_at < now() - interval '7 days'"#,
     )
     .execute(pool)

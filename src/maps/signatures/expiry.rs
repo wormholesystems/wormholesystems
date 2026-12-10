@@ -6,7 +6,7 @@ use crate::maps::error::Result;
 use crate::realtime::MapEvent;
 
 /// Purge stale signatures (legacy expiry): unlinked wormhole sigs older than 3 days, other
-/// sigs untouched for 7 days (presence in a paste refreshes `updated_at`, keeping live
+/// sigs not seen for 7 days (presence in a paste refreshes `seen_at`, keeping live
 /// sites alive). Linked sigs are never expired: they represent a mapped connection.
 /// Returns the affected `(map_id, solar_system_id)` pairs, one per tab of the map: a
 /// signature is the map's, and every tab that might draw its system has to hear.
@@ -19,7 +19,7 @@ pub async fn expire_signatures(pool: &PgPool) -> Result<Vec<(i64, i64)>> {
                    )
                  and ((s."group" = 'wormhole' and s.created_at < now() - interval '3 days')
                       or (s."group" <> 'wormhole'
-                          and s.updated_at < now() - interval '7 days'))
+                          and s.seen_at < now() - interval '7 days'))
                returning s.map_id, s.solar_system_id
            )
            select distinct t.id as "map_id!", gone.solar_system_id as "solar_system_id!"

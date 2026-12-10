@@ -23,6 +23,7 @@ const SYS_E: i64 = 30000147;
 ///
 /// - `updated_at` says when a row was last touched, and an undo touches it. `updated_by`
 ///   says who did, likewise.
+/// - `seen_at`: a signature put back counts as seen now.
 /// - `time_status_updated_at`, for the edits only (`$2`): the stamp trigger marks a lifetime
 ///   change as made now, undo included, and the edit commands carry no old stamp to put
 ///   back. A removal does, so there it is compared.
@@ -45,6 +46,7 @@ const TABLES: [(&str, &str); 7] = [
     (
         "signatures",
         "select coalesce(jsonb_agg(to_jsonb(t) - 'updated_at' - 'updated_by' - 'wormhole_id'
+                    - 'seen_at'
                     - case when $2 then 'time_status_updated_at' else '' end
                     order by t.id), '[]')
          from tab_signatures t where map_id = $1",

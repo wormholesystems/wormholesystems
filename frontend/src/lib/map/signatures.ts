@@ -293,9 +293,9 @@ export function formatSignatureId(raw: string): string {
 	return clean.length >= 4 ? `${clean.slice(0, 3)}-${clean.slice(3, 6)}` : clean;
 }
 
-// Wormhole ages run from creation; site ages from the last update.
+// Wormhole ages run from creation; site ages from when they were last seen.
 function modifiedDate(s: Signature): number {
-	return Date.parse(s.group === 'wormhole' ? s.created_at : s.updated_at);
+	return Date.parse(s.group === 'wormhole' ? s.created_at : s.seen_at);
 }
 
 function cmpNullableStrings(a: string | null, b: string | null): number {
