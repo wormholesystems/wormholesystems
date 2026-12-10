@@ -12054,7 +12054,8 @@
           "signature_id",
           "group",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "seen_at"
         ],
         "properties": {
           "connection_id": {
@@ -12104,6 +12105,11 @@
             ],
             "description": "The raw scanner type name when no catalog type matched."
           },
+          "seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was last known to be there: scanned, named in a paste, or edited. What a\nsite's age runs from, and what it expires by."
+          },
           "signature_id": {
             "type": "string",
             "description": "The in-game scanner id, e.g. `ABC-123`. Unique per `(map, system)`."
@@ -12150,7 +12156,8 @@
           },
           "updated_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When it or its hole was last changed. A paste that names it without changing it\ndoes not count."
           },
           "updated_by": {
             "type": [

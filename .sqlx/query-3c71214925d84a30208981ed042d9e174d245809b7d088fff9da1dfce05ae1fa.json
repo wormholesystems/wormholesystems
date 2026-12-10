@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id as \"id!\", map_id as \"map_id!\", solar_system_id as \"solar_system_id!\",\n                  signature_id as \"signature_id!\", \"group\" as \"group!\",\n                  signature_type_id, name, size, mass_status, time_status,\n                  time_status_updated_at, connection_id,\n                  created_at as \"created_at!\", updated_at as \"updated_at!\",\n                  (select name from characters where id = created_by) as created_by,\n                  (select name from characters where id = updated_by) as updated_by\n           from tab_signatures where map_id = $1 order by solar_system_id, signature_id",
+  "query": "select id as \"id!\", map_id as \"map_id!\", solar_system_id as \"solar_system_id!\",\n                  signature_id as \"signature_id!\", \"group\" as \"group!\",\n                  signature_type_id, name, size, mass_status, time_status,\n                  time_status_updated_at, connection_id,\n                  created_at as \"created_at!\", updated_at as \"updated_at!\",\n                  seen_at as \"seen_at!\",\n                  (select name from characters where id = created_by) as created_by,\n                  (select name from characters where id = updated_by) as updated_by\n           from tab_signatures where id = $1 and map_id = $2",
   "describe": {
     "columns": [
       {
@@ -211,12 +211,23 @@
       },
       {
         "ordinal": 14,
+        "name": "seen_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tab_signatures",
+            "name": "seen_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
         "name": "created_by",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "updated_by",
         "type_info": "Text",
         "origin": "Expression"
@@ -224,6 +235,7 @@
     ],
     "parameters": {
       "Left": [
+        "Int8",
         "Int8"
       ]
     },
@@ -242,9 +254,10 @@
       true,
       true,
       true,
+      true,
       null,
       null
     ]
   },
-  "hash": "a6de8a1aac71239c6263699331e746522436cab50cdede520e6a0738a5674941"
+  "hash": "3c71214925d84a30208981ed042d9e174d245809b7d088fff9da1dfce05ae1fa"
 }

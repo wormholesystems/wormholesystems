@@ -25,7 +25,17 @@ time_status_updated_at: string | null,
  * The connection this tab draws for the hole this signature is one end of, if any.
  * Only `wormhole` sigs.
  */
-connection_id: number | null, created_at: string, updated_at: string, 
+connection_id: number | null, created_at: string, 
+/**
+ * When it or its hole was last changed. A paste that names it without changing it
+ * does not count.
+ */
+updated_at: string, 
+/**
+ * When it was last known to be there: scanned, named in a paste, or edited. What a
+ * site's age runs from, and what it expires by.
+ */
+seen_at: string, 
 /**
  * The character who scanned it, by name. `None` for one from before that was kept,
  * and for a reader who is not shown pilots.

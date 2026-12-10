@@ -92,7 +92,7 @@
 			signature_type_id: typeId,
 			name: wormhole ? (had.name ?? p.name ?? null) : (p.name ?? had.name),
 			connection_id: wormhole ? had.connection_id : null,
-			updated_at: now,
+			seen_at: now,
 		};
 	}
 

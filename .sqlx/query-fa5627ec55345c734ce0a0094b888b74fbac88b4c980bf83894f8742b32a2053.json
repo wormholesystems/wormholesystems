@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with gone as (\n               delete from signatures s\n               where not exists (\n                       select 1 from map_connections c where c.wormhole_id = s.wormhole_id\n                   )\n                 and ((s.\"group\" = 'wormhole' and s.created_at < now() - interval '3 days')\n                      or (s.\"group\" <> 'wormhole'\n                          and s.seen_at < now() - interval '7 days'))\n               returning s.map_id, s.solar_system_id\n           )\n           select distinct t.id as \"map_id!\", gone.solar_system_id as \"solar_system_id!\"\n           from gone\n           join maps t on coalesce(t.parent_id, t.id) = gone.map_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "map_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "maps",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "solar_system_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "signatures",
+            "name": "solar_system_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "fa5627ec55345c734ce0a0094b888b74fbac88b4c980bf83894f8742b32a2053"
+}

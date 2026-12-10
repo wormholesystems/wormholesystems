@@ -190,7 +190,8 @@ groups and known wormhole types is [custom static reference](./static.md).
 | `name`            | text, null       | raw scanner type name when no catalog type matched          |
 | `wormhole_id`     | fk wormholes, null | the hole this is one end of; set for `wormhole`, null otherwise |
 | `created_at`      | timestamptz      |                                                             |
-| `updated_at`      | timestamptz      |                                                             |
+| `updated_at`      | timestamptz      | last real change; a paste that changes nothing leaves it    |
+| `seen_at`         | timestamptz      | last scanned, named in a paste, or edited                   |
 
 **Invariants & expected behaviour**
 
@@ -218,7 +219,7 @@ groups and known wormhole types is [custom static reference](./static.md).
 - **Removing a system** takes its signatures unless another tab still draws it. They are
   set aside, not lost.
 - **Expiry:** a background loop purges wormhole sigs older than 3 days whose hole has no
-  edge on any tab, and other sigs untouched for 7 days (a paste refreshes `updated_at`,
+  edge on any tab, and other sigs not seen for 7 days (a paste refreshes `seen_at`,
   keeping live sites alive). A hole that is drawn never expires this way.
 
 ---
