@@ -150,7 +150,10 @@ pub async fn serve(config: Config) {
     }
     let user_hub = crate::realtime::UserHub::new();
     let tokens = Arc::new(TokenCache::new());
-    let server = start_background(&config, &db, &sso, &tokens, &esi, &user_hub).await;
+    let eve_scout = Arc::new(crate::integrations::eve_scout::EveScout::new(
+        config.eve_scout_url.clone(),
+    ));
+    let server = start_background(&config, &db, &sso, &tokens, &esi, &user_hub, &eve_scout).await;
 
     let state = AppState {
         sso,
@@ -165,9 +168,7 @@ pub async fn serve(config: Config) {
         allowed_logins: config.allowed_logins,
         map_creators: config.map_creators,
         announcement: config.announcement.map(Arc::new),
-        eve_scout: Arc::new(crate::integrations::eve_scout::EveScout::new(
-            config.eve_scout_url,
-        )),
+        eve_scout,
         sentry_tunnel: config.web_sentry_dsn.as_deref().and_then(|dsn| {
             crate::telemetry::tunnel::Tunnel::new(dsn)
                 .map(Arc::new)
@@ -210,6 +211,7 @@ async fn start_background(
     tokens: &Arc<TokenCache>,
     esi: &EsiClient,
     user_hub: &crate::realtime::UserHub,
+    eve_scout: &Arc<crate::integrations::eve_scout::EveScout>,
 ) -> crate::server_status::ServerWatch {
     // Is Tranquility up? Everything below that talks to ESI gates on it, so it is started
     // first.
@@ -261,7 +263,7 @@ async fn start_background(
     let bot_token = config.discord.as_ref().and_then(|d| d.bot_token.clone());
     let alerts = match crate::alerts::Runtime::load(db, bot_token, config.public_url.clone()).await
     {
-        Ok(runtime) => Some(Arc::new(runtime)),
+        Ok(runtime) => Some(Arc::new(runtime.with_eve_scout(Arc::clone(eve_scout)))),
         Err(err) => {
             tracing::error!("alerts disabled, could not load the stargate graph: {err}");
             None

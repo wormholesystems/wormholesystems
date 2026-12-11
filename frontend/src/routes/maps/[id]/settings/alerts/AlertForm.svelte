@@ -7,6 +7,7 @@
 	import type { AlertDelivery } from '$lib/api/types/AlertDelivery';
 	import type { AlertKind } from '$lib/api/types/AlertKind';
 	import type { AlertMention } from '$lib/api/types/AlertMention';
+	import type { AlertRoute } from '$lib/api/types/AlertRoute';
 	import type { JumpShip } from '$lib/api/types/JumpShip';
 	import type { MapAlert } from '$lib/api/types/MapAlert';
 	import type { MapWebhook } from '$lib/api/types/MapWebhook';
@@ -27,7 +28,15 @@
 		isStructureKind,
 		jumpRangeLy,
 	} from '$lib/alerts/vocabulary';
-	import { isValidAlert, parseIds, toSaveAlert, type AlertDraft } from './alert-form';
+	import {
+		DEFAULT_ALERT_ROUTE,
+		choosesRoute,
+		isValidAlert,
+		parseIds,
+		toSaveAlert,
+		type AlertDraft,
+	} from './alert-form';
+	import AlertRouteFields from './AlertRouteFields.svelte';
 	import { systemResolver } from '$lib/resolve-cache.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -60,6 +69,7 @@
 	let roleRef = $state<number | null>(seed?.map_webhook_role_id ?? null);
 	let target = $state<number | null>(seed?.target_solar_system_id ?? null);
 	let origin = $state<number | null>(seed?.origin_solar_system_id ?? null);
+	let route = $state<AlertRoute>({ ...(seed?.route ?? DEFAULT_ALERT_ROUTE) });
 	let maxJumps = $state(seed?.max_jumps ?? 5);
 	let shipType = $state<JumpShip>(seed?.ship_type ?? 'dreadnought');
 	let jdcLevel = $state(seed?.jdc_level ?? 5);
@@ -143,6 +153,7 @@
 		roleRef,
 		target,
 		origin,
+		route,
 		maxJumps,
 		shipType,
 		jdcLevel,
@@ -316,6 +327,10 @@
 				</span>
 			</div>
 		</div>
+	{/if}
+
+	{#if choosesRoute({ kind, origin })}
+		<AlertRouteFields bind:route />
 	{/if}
 
 	{#if kind === 'killmail'}

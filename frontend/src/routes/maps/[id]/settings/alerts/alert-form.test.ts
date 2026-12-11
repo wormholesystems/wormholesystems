@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { jumpRangeLy } from '$lib/alerts/vocabulary';
-import { isValidAlert, parseIds, toSaveAlert, type AlertDraft } from './alert-form';
+import {
+	DEFAULT_ALERT_ROUTE,
+	isValidAlert,
+	parseIds,
+	toSaveAlert,
+	type AlertDraft,
+} from './alert-form';
 
 const draft = (over: Partial<AlertDraft> = {}): AlertDraft => ({
 	name: 'Hunters nearby',
@@ -12,6 +18,7 @@ const draft = (over: Partial<AlertDraft> = {}): AlertDraft => ({
 	roleRef: null,
 	target: null,
 	origin: null,
+	route: DEFAULT_ALERT_ROUTE,
 	maxJumps: 5,
 	shipType: 'dreadnought',
 	jdcLevel: 5,
@@ -78,6 +85,26 @@ describe('toSaveAlert', () => {
 		expect(jump.ship_type).toBe('dreadnought');
 		expect(jump.jdc_level).toBe(5);
 		expect(jump.filters).toEqual([]);
+	});
+
+	it('keeps the route choices only where there is a starting point', () => {
+		const safer = {
+			...DEFAULT_ALERT_ROUTE,
+			preference: 'safer' as const,
+			min_size: 'large' as const,
+		};
+		const from = toSaveAlert(
+			draft({ kind: 'proximity', target: 30000142, origin: 30000144, route: safer }),
+		);
+		expect(from.route).toEqual(safer);
+		// The server refuses a route on an alert that measures from nowhere in particular.
+		expect(toSaveAlert(draft({ kind: 'proximity', target: 30000142, route: safer })).route).toEqual(
+			DEFAULT_ALERT_ROUTE,
+		);
+		expect(
+			toSaveAlert(draft({ kind: 'jump_range', target: 30000142, origin: 30000144, route: safer }))
+				.route,
+		).toEqual(DEFAULT_ALERT_ROUTE);
 	});
 
 	it('keeps the starting point for proximity alerts only', () => {

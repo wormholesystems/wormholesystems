@@ -12,13 +12,19 @@
 //! worth a message. With a starting point the claim is per route instead: however many
 //! placements and connections report the same way to the target, it is said once, and a
 //! new way is a new occasion.
+//!
+//! With a starting point the alert also chooses its route as the planner would
+//! ([`super::route`]): which holes it takes, and what kind of space it prefers. The
+//! message names what is wrong with each hole on the way, whatever the alert takes.
 
 use sqlx::PgPool;
 
 use super::delivery::{Embed, Field, security_color};
 use super::killmail::chain_of;
-use super::proximity::{self, Universe};
+use super::proximity::Universe;
+use super::route::{self, AlertRoute, Edge, Route};
 use super::{Alert, Outgoing};
+use crate::maps::RoutePreference;
 use crate::util::security::ccp_round_security;
 
 /// What just changed on the map, by `map_solar_systems` id.
@@ -39,12 +45,14 @@ impl Occasion {
 }
 
 /// Evaluate a map's proximity alerts after its shape changed, and claim the ones that fire.
+/// `scout` is EVE Scout's public holes, for the alerts that route through them.
 pub async fn evaluate(
     pool: &PgPool,
     universe: &Universe,
     alerts: &[Alert],
     map_id: i64,
     occasion: Occasion,
+    scout: &[Edge],
     public_url: &str,
 ) -> Vec<Outgoing> {
     let Some(chain) = chain_of(pool, map_id).await else {
@@ -63,6 +71,7 @@ pub async fn evaluate(
     .await
     .unwrap_or_default();
     let changed_names: Vec<&str> = changed.iter().map(|row| row.name.as_str()).collect();
+    let with_scout: Vec<Edge> = chain.holes.iter().chain(scout).copied().collect();
 
     let mut out = Vec::new();
     for alert in alerts {
@@ -71,12 +80,18 @@ pub async fn evaluate(
         };
         let (found, key) = match (alert.origin_solar_system_id, occasion) {
             (Some(origin), _) => {
-                let Some(found) = proximity::nearest(
+                let edges = if alert.route.use_evescout {
+                    &with_scout
+                } else {
+                    &chain.holes
+                };
+                let Some(found) = route::find(
                     universe,
-                    &[origin],
-                    &chain.edges,
-                    &chain.ignored,
+                    origin,
                     target_id,
+                    edges,
+                    &chain.ignored,
+                    &alert.route,
                     alert.max_jumps,
                 ) else {
                     continue;
@@ -84,7 +99,7 @@ pub async fn evaluate(
                 // A fixed starting point measures the same pair on every change; only a
                 // change that is part of the route may fire, so an in-range pair does not
                 // re-alert for every unrelated system added later.
-                let Ok(mapped) = mapped_along(pool, map_id, &found.route).await else {
+                let Ok(mapped) = mapped_along(pool, map_id, &found.systems).await else {
                     continue;
                 };
                 if !mapped.iter().any(|id| changed_ids.contains(id)) {
@@ -103,12 +118,13 @@ pub async fn evaluate(
                 // From the placed system alone and over gates only: measured from the
                 // whole chain, every later placement would find the same in-range system
                 // and fire again under its own key.
-                let Some(found) = proximity::nearest(
+                let Some(found) = route::find(
                     universe,
-                    &[origin],
+                    origin,
+                    target_id,
                     &[],
                     &chain.ignored,
-                    target_id,
+                    &AlertRoute::default(),
                     alert.max_jumps,
                 ) else {
                     continue;
@@ -122,14 +138,21 @@ pub async fn evaluate(
         if !super::claim(pool, alert.id, &key).await {
             continue;
         }
-        let Ok(names) = names(pool, &found.route).await else {
+        let Ok(names) = names(pool, &found.systems).await else {
             super::unclaim(pool, alert.id, &key).await;
             continue;
         };
         out.push(Outgoing {
             alert: alert.clone(),
             key,
-            embed: build(&names, &found, &changed_names, public_url, map_id),
+            embed: build(
+                &names,
+                &found,
+                alert.route.preference,
+                &changed_names,
+                public_url,
+                map_id,
+            ),
         });
     }
     out
@@ -196,9 +219,37 @@ async fn names(pool: &PgPool, route: &[i64]) -> sqlx::Result<Vec<Named>> {
         .collect())
 }
 
+/// What is wrong with the holes on the way, one line per hole that has something wrong
+/// with it. A pilot reads the route and wants to know which of its holes to think twice
+/// about, whether or not the alert was told to avoid them.
+fn hazards(route: &[Named], found: &Route) -> Vec<String> {
+    let name = |id: i64| {
+        route
+            .iter()
+            .find(|system| system.id == id)
+            .map_or("?", |system| system.name.as_str())
+    };
+    found
+        .crossings
+        .iter()
+        .filter_map(|edge| {
+            let hazards = edge.hazards();
+            (!hazards.is_empty()).then(|| {
+                format!(
+                    "{} → {}: {}",
+                    name(edge.a),
+                    name(edge.b),
+                    hazards.join(", ")
+                )
+            })
+        })
+        .collect()
+}
+
 fn build(
     route: &[Named],
-    found: &proximity::Proximity,
+    found: &Route,
+    preference: RoutePreference,
     changed: &[&str],
     public_url: &str,
     map_id: i64,
@@ -230,9 +281,20 @@ fn build(
         Field::inline("Gate jumps", jumps.to_string()),
         Field::inline("From", from),
     ];
+    match preference {
+        RoutePreference::Shorter => {}
+        RoutePreference::Safer => fields.push(Field::inline("Prefers", "Safer space")),
+        RoutePreference::LessSecure => {
+            fields.push(Field::inline("Prefers", "Less secure space"));
+        }
+    }
     if route.len() > 1 {
         let names: Vec<&str> = route.iter().map(|s| s.name.as_str()).collect();
         fields.push(Field::full_width("Route", names.join(" → ")));
+    }
+    let hazards = hazards(route, found);
+    if !hazards.is_empty() {
+        fields.push(Field::full_width("Hazards", hazards.join("\n")));
     }
 
     Embed {
@@ -257,6 +319,16 @@ mod tests {
 
     const PUBLIC_URL: &str = "https://map.example.com";
 
+    const SHORTER: RoutePreference = RoutePreference::Shorter;
+
+    fn found(jumps: i32, systems: &[i64]) -> Route {
+        Route {
+            jumps,
+            systems: systems.to_vec(),
+            crossings: Vec::new(),
+        }
+    }
+
     fn named(id: i64, name: &str, security: f64) -> Named {
         Named {
             id,
@@ -272,12 +344,8 @@ mod tests {
             named(2, "Amarr", 1.0),
             named(3, "Ashab", 1.0),
         ];
-        let found = proximity::Proximity {
-            jumps: 2,
-            from: 1,
-            route: vec![1, 2, 3],
-        };
-        let embed = build(&route, &found, &["J122515"], PUBLIC_URL, 7);
+        let found = found(2, &[1, 2, 3]);
+        let embed = build(&route, &found, SHORTER, &["J122515"], PUBLIC_URL, 7);
         assert_eq!(embed.title, "Ashab is 2 jumps out");
         assert!(embed.description.as_deref().unwrap().contains("J122515"));
         assert!(
@@ -291,12 +359,8 @@ mod tests {
     #[test]
     fn one_jump_reads_as_one_jump() {
         let route = vec![named(1, "Perimeter", 1.0), named(2, "Jita", 0.9)];
-        let found = proximity::Proximity {
-            jumps: 1,
-            from: 1,
-            route: vec![1, 2],
-        };
-        let embed = build(&route, &found, &["Perimeter"], PUBLIC_URL, 1);
+        let found = found(1, &[1, 2]);
+        let embed = build(&route, &found, SHORTER, &["Perimeter"], PUBLIC_URL, 1);
         assert_eq!(embed.title, "Jita is 1 jump out");
         assert!(
             embed
@@ -311,12 +375,8 @@ mod tests {
     #[test]
     fn placing_the_target_says_so() {
         let route = vec![named(1, "Jita", 0.9)];
-        let found = proximity::Proximity {
-            jumps: 0,
-            from: 1,
-            route: vec![1],
-        };
-        let embed = build(&route, &found, &["Jita"], PUBLIC_URL, 1);
+        let found = found(0, &[1]);
+        let embed = build(&route, &found, SHORTER, &["Jita"], PUBLIC_URL, 1);
         assert_eq!(embed.description.as_deref(), Some("**Jita** is **Jita**."));
     }
 
@@ -328,12 +388,15 @@ mod tests {
             named(2, "J100001", -0.99),
             named(3, "Amarr", 1.0),
         ];
-        let found = proximity::Proximity {
-            jumps: 1,
-            from: 1,
-            route: vec![1, 2, 3],
-        };
-        let embed = build(&route, &found, &["J122515", "J100001"], PUBLIC_URL, 7);
+        let found = found(1, &[1, 2, 3]);
+        let embed = build(
+            &route,
+            &found,
+            SHORTER,
+            &["J122515", "J100001"],
+            PUBLIC_URL,
+            7,
+        );
         assert_eq!(
             embed.description.as_deref(),
             Some("**J122515** and **J100001** were just connected, putting **Amarr** 1 jump away.")
@@ -345,14 +408,67 @@ mod tests {
     #[test]
     fn the_link_back_to_the_map_is_absolute() {
         let route = vec![named(1, "Jita", 0.9)];
-        let found = proximity::Proximity {
-            jumps: 0,
-            from: 1,
-            route: vec![1],
-        };
-        let embed = build(&route, &found, &["Jita"], PUBLIC_URL, 7);
+        let found = found(0, &[1]);
+        let embed = build(&route, &found, SHORTER, &["Jita"], PUBLIC_URL, 7);
         assert_eq!(embed.url.as_deref(), Some("https://map.example.com/maps/7"));
         assert_links_absolute(&embed);
+    }
+
+    /// Each hole on the way with something wrong with it gets a line; a healthy one and
+    /// the gates say nothing.
+    #[test]
+    fn the_message_warns_about_the_holes_on_the_way() {
+        use crate::maps::{MassStatus, TimeStatus, WormholeSize};
+        let route = vec![
+            named(1, "J122515", -0.99),
+            named(2, "J100001", -0.99),
+            named(3, "Amarr", 1.0),
+            named(4, "Ashab", 1.0),
+        ];
+        let found = Route {
+            jumps: 1,
+            systems: vec![1, 2, 3, 4],
+            crossings: vec![
+                Edge::wormhole(1, 2),
+                Edge {
+                    time: Some(TimeStatus::Eol),
+                    mass: Some(MassStatus::Critical),
+                    size: Some(WormholeSize::Small),
+                    ..Edge::wormhole(2, 3)
+                },
+            ],
+        };
+        let embed = build(
+            &route,
+            &found,
+            RoutePreference::Safer,
+            &["Amarr"],
+            PUBLIC_URL,
+            7,
+        );
+        let field = |name: &str| {
+            embed
+                .fields
+                .iter()
+                .find(|f| f.name == name)
+                .map(|f| f.value.as_str())
+        };
+        assert_eq!(
+            field("Hazards"),
+            Some("J100001 → Amarr: end of life, mass critical, frigate hole")
+        );
+        assert_eq!(field("Prefers"), Some("Safer space"));
+
+        let quiet = build(
+            &route,
+            &self::found(1, &[1, 2]),
+            SHORTER,
+            &[],
+            PUBLIC_URL,
+            7,
+        );
+        assert!(quiet.fields.iter().all(|f| f.name != "Hazards"));
+        assert!(quiet.fields.iter().all(|f| f.name != "Prefers"));
     }
 
     #[test]

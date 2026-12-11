@@ -2,6 +2,7 @@
 import type { AlertDelivery } from "./AlertDelivery";
 import type { AlertKind } from "./AlertKind";
 import type { AlertMention } from "./AlertMention";
+import type { AlertRoute } from "./AlertRoute";
 import type { JumpShip } from "./JumpShip";
 import type { Match } from "./Match";
 import type { Rule } from "./Rule";
@@ -20,7 +21,13 @@ map_webhook_role_id?: number, mention: AlertMention, target_solar_system_id?: nu
  * Proximity only: measure from here through the chain instead of from the nearest
  * mapped system.
  */
-origin_solar_system_id?: number, max_jumps: number, ship_type?: JumpShip, jdc_level?: number, 
+origin_solar_system_id?: number, 
+/**
+ * Proximity with a starting point only: which holes the route takes and what it
+ * prefers, as the route planner has them. Left out, it takes every hole and the
+ * fewest gate jumps.
+ */
+route: AlertRoute, max_jumps: number, ship_type?: JumpShip, jdc_level?: number, 
 /**
  * Structure fuel only: how many days before the fuel runs out to fire.
  */

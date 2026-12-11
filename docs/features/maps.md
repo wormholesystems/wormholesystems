@@ -605,9 +605,9 @@ Three things read it:
 
 - the client router leaves them out of every route, jump count and Find result, on top
   of the viewer's own list;
-- the server searches (`alerts::proximity::nearest`, so the Discord `route` command and
-  the proximity / killmail alerts) never traverse one, except as the origin or the target
-  of the search itself;
+- the server searches (`alerts::proximity::nearest` for the Discord `route` command and
+  the killmail alerts, `alerts::route::find` for the proximity alerts) never traverse
+  one, except as the origin or the target of the search itself;
 - `track_jump` refuses to place one: a tracked pilot flying through a trade hub does not
   put the hub on the chain. A system already on the map stays reachable.
 

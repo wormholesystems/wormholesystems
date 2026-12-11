@@ -2,6 +2,7 @@
 import type { AlertDelivery } from "./AlertDelivery";
 import type { AlertKind } from "./AlertKind";
 import type { AlertMention } from "./AlertMention";
+import type { AlertRoute } from "./AlertRoute";
 import type { JumpShip } from "./JumpShip";
 import type { Match } from "./Match";
 import type { Rule } from "./Rule";
@@ -10,7 +11,11 @@ import type { StructureEventKind } from "./StructureEventKind";
 /**
  * One alert as the settings page shows it.
  */
-export type MapAlert = { id: number, map_id: number, name: string, kind: AlertKind, delivery: AlertDelivery, map_webhook_id?: number, webhook_name?: string, discord_channel_id?: string, map_webhook_role_id?: number, role_name?: string, mention: AlertMention, target_solar_system_id?: number, target_system_name?: string, origin_solar_system_id?: number, origin_system_name?: string, max_jumps: number, ship_type?: JumpShip, jdc_level?: number, fuel_days?: number, 
+export type MapAlert = { id: number, map_id: number, name: string, kind: AlertKind, delivery: AlertDelivery, map_webhook_id?: number, webhook_name?: string, discord_channel_id?: string, map_webhook_role_id?: number, role_name?: string, mention: AlertMention, target_solar_system_id?: number, target_system_name?: string, origin_solar_system_id?: number, origin_system_name?: string, 
+/**
+ * Proximity with a starting point only: how the route from there is chosen.
+ */
+route: AlertRoute, max_jumps: number, ship_type?: JumpShip, jdc_level?: number, fuel_days?: number, 
 /**
  * Structure alerts only: the events it speaks about. Empty is the kind's usual set.
  */

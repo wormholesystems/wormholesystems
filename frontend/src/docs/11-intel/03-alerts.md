@@ -42,6 +42,31 @@ route within the limit. Systems added elsewhere on the map do not re-fire it, an
 many changes report the same route it is said once; a new route to the target is a new
 message.
 
+### Choosing the route
+
+An alert with a starting point picks its route the way the
+[route planner](/documentation/autopilot-and-routing/how-routing-works) does, with settings of its own, since
+nobody is looking at a planner when it fires:
+
+- **Preference** — shortest, safer, or less secure, and how hard to lean on it.
+- **Wormholes by lifetime, mass and size** — the worst hole the route may still go
+  through. Set the size to the ship you would fly and a frigate hole is no longer a way
+  to Jita. A hole nobody has sized yet is still taken.
+- **Use chain connections** — off counts stargate jumps from the starting point alone.
+- **Use EVE Scout connections** — lets the route go through the public Thera and Turnur
+  holes.
+
+A route the alert would not take does not fire it. With a security preference that means
+the preferred route has to be within the limit: a shorter way through worse space does not
+count. A new alert takes every hole and the fewest jumps, so nothing changes until you ask.
+
+The limit still counts gate jumps only, wormholes are free, and the preference weighs the
+gate jumps.
+
+Whatever the alert takes, its message warns about the holes on the way that have something
+wrong with them: end of life or worse, reduced or critical mass, and holes smaller than
+large.
+
 ## Where it goes
 
 Destinations are named once per map and pointed at by as many alerts as you like. Pasting

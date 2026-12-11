@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
+use crate::alerts::route::AlertRoute;
 use crate::alerts::ships::JumpShip;
 use crate::alerts::{AlertDelivery, AlertKind, AlertMention, filters};
 use crate::maps::structures::StructureEventKind;
@@ -39,6 +40,8 @@ pub struct MapAlert {
     pub origin_solar_system_id: Option<i64>,
     #[ts(optional)]
     pub origin_system_name: Option<String>,
+    /// Proximity with a starting point only: how the route from there is chosen.
+    pub route: AlertRoute,
     pub max_jumps: i32,
     #[ts(optional)]
     pub ship_type: Option<JumpShip>,
@@ -88,6 +91,11 @@ pub struct SaveAlert {
     #[serde(default)]
     #[ts(optional)]
     pub origin_solar_system_id: Option<i64>,
+    /// Proximity with a starting point only: which holes the route takes and what it
+    /// prefers, as the route planner has them. Left out, it takes every hole and the
+    /// fewest gate jumps.
+    #[serde(default)]
+    pub route: AlertRoute,
     pub max_jumps: i32,
     #[serde(default)]
     #[ts(optional)]
@@ -149,6 +157,7 @@ struct AlertRow {
     structure_events: Option<Vec<String>>,
     filters: serde_json::Value,
     filter_match: String,
+    route: serde_json::Value,
     is_active: bool,
     disabled_reason: Option<String>,
     last_fired_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -159,12 +168,13 @@ impl AlertRow {
     /// Same rule as `alerts::active`: a row that no longer decodes is skipped loudly,
     /// never shown with made-up settings the next save would write back.
     fn decode(self) -> Option<MapAlert> {
-        let (Some(kind), Some(delivery), Some(mention), Some(filter_match), Ok(filters)) = (
+        let (Some(kind), Some(delivery), Some(mention), Some(filter_match), Ok(filters), Ok(route)) = (
             AlertKind::from_db(&self.kind),
             AlertDelivery::from_db(&self.delivery),
             AlertMention::from_db(&self.mention),
             filters::Match::from_db(&self.filter_match),
             serde_json::from_value(self.filters),
+            serde_json::from_value(self.route),
         ) else {
             tracing::warn!(
                 "alerts: hiding alert {} ({}): row does not decode",
@@ -189,6 +199,7 @@ impl AlertRow {
             target_system_name: self.target_system_name,
             origin_solar_system_id: self.origin_solar_system_id,
             origin_system_name: self.origin_system_name,
+            route,
             max_jumps: self.max_jumps,
             ship_type: self.ship_type.as_deref().and_then(JumpShip::from_db),
             jdc_level: self.jdc_level,
@@ -215,7 +226,7 @@ async fn rows(pool: &PgPool, map_id: i64, alert_id: Option<i64>) -> Result<Vec<M
                   a.origin_solar_system_id, os.name as "origin_system_name?",
                   a.max_jumps, a.ship_type, a.jdc_level, a.fuel_days,
                   a.structure_events,
-                  a.filters, a.filter_match, a.is_active,
+                  a.filters, a.filter_match, a.route, a.is_active,
                   a.disabled_reason, a.last_fired_at, a.created_at
            from map_alerts a
            left join solar_systems ss on ss.id = a.target_solar_system_id
@@ -279,6 +290,13 @@ pub fn validate(body: &SaveAlert) -> Result<()> {
     }
     if body.kind != AlertKind::Proximity && body.origin_solar_system_id.is_some() {
         return invalid("only a proximity alert has a starting point");
+    }
+    // Without a starting point there is no route through the chain to have a say about.
+    if body.origin_solar_system_id.is_none() && body.route != AlertRoute::default() {
+        return invalid("only an alert with a starting point chooses its route");
+    }
+    if !(0..=100).contains(&body.route.security_penalty) {
+        return invalid("the security weight must be between 0 and 100");
     }
     if body.kind == AlertKind::StructureFuel {
         if !(1..=30).contains(&body.fuel_days.unwrap_or(0)) {
@@ -427,6 +445,11 @@ pub async fn keep_bot_destination(
     Ok(())
 }
 
+/// The route choices as the column holds them.
+fn stored_route(route: &AlertRoute) -> serde_json::Value {
+    serde_json::to_value(route).unwrap_or_else(|_| serde_json::json!({}))
+}
+
 /// Inserts the alert and logs who set it up. The caller runs [`check`] first.
 pub async fn create(
     pool: &PgPool,
@@ -440,9 +463,9 @@ pub async fn create(
              (map_id, created_by_user_id, name, kind, delivery, map_webhook_id,
               discord_guild_id, discord_channel_id, map_webhook_role_id, mention,
               target_solar_system_id, origin_solar_system_id, max_jumps, ship_type, jdc_level,
-              filters, filter_match, fuel_days, structure_events)
+              filters, filter_match, fuel_days, structure_events, route)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                 $18, $19)
+                 $18, $19, $20)
          returning id",
         map_id,
         user_id,
@@ -463,6 +486,7 @@ pub async fn create(
         body.filter_match.as_str(),
         body.fuel_days,
         structure_events.as_deref(),
+        stored_route(&body.route),
     )
     .fetch_one(pool)
     .await?;
@@ -486,7 +510,7 @@ pub async fn update(
              mention = $10, target_solar_system_id = $11, origin_solar_system_id = $12,
              max_jumps = $13, ship_type = $14, jdc_level = $15,
              filters = $16, filter_match = $17, fuel_days = $18,
-             structure_events = $19, updated_at = now()
+             structure_events = $19, route = $20, updated_at = now()
          where id = $1 and map_id = $2",
         alert_id,
         map_id,
@@ -507,6 +531,7 @@ pub async fn update(
         body.filter_match.as_str(),
         body.fuel_days,
         structure_events.as_deref(),
+        stored_route(&body.route),
     )
     .execute(pool)
     .await?;

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select a.id, a.map_id, a.created_by_user_id, a.name, a.kind, a.delivery,\n                  w.url as \"webhook_url?\",\n                  a.discord_guild_id, a.discord_channel_id,\n                  r.discord_role_id as \"discord_role_id?\",\n                  a.mention, a.target_solar_system_id, a.origin_solar_system_id,\n                  a.max_jumps, a.ship_type, a.jdc_level, a.fuel_days,\n                  a.structure_events,\n                  a.filters, a.filter_match, a.is_active\n           from map_alerts a\n           left join map_webhooks w on w.id = a.map_webhook_id\n           left join map_webhook_roles r on r.id = a.map_webhook_role_id\n           where ($1::text is null or a.kind = $1) and a.is_active\n           order by a.id",
+  "query": "select a.id, a.map_id, a.name, a.kind, a.delivery,\n                  a.map_webhook_id, w.name as \"webhook_name?\",\n                  a.discord_channel_id,\n                  a.map_webhook_role_id, r.name as \"role_name?\",\n                  a.mention, a.target_solar_system_id, ss.name as \"target_system_name?\",\n                  a.origin_solar_system_id, os.name as \"origin_system_name?\",\n                  a.max_jumps, a.ship_type, a.jdc_level, a.fuel_days,\n                  a.structure_events,\n                  a.filters, a.filter_match, a.route, a.is_active,\n                  a.disabled_reason, a.last_fired_at, a.created_at\n           from map_alerts a\n           left join solar_systems ss on ss.id = a.target_solar_system_id\n           left join solar_systems os on os.id = a.origin_solar_system_id\n           left join map_webhooks w on w.id = a.map_webhook_id\n           left join map_webhook_roles r on r.id = a.map_webhook_role_id\n           where a.map_id = $1 and ($2::bigint is null or a.id = $2)\n           order by a.id",
   "describe": {
     "columns": [
       {
@@ -27,17 +27,6 @@
       },
       {
         "ordinal": 2,
-        "name": "created_by_user_id",
-        "type_info": "Int8",
-        "origin": {
-          "Table": {
-            "table": "map_alerts",
-            "name": "created_by_user_id"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -48,7 +37,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 3,
         "name": "kind",
         "type_info": "Text",
         "origin": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "delivery",
         "type_info": "Text",
         "origin": {
@@ -70,29 +59,29 @@
         }
       },
       {
+        "ordinal": 5,
+        "name": "map_webhook_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_alerts",
+            "name": "map_webhook_id"
+          }
+        }
+      },
+      {
         "ordinal": 6,
-        "name": "webhook_url?",
+        "name": "webhook_name?",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "map_webhooks",
-            "name": "url"
+            "name": "name"
           }
         }
       },
       {
         "ordinal": 7,
-        "name": "discord_guild_id",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "map_alerts",
-            "name": "discord_guild_id"
-          }
-        }
-      },
-      {
-        "ordinal": 8,
         "name": "discord_channel_id",
         "type_info": "Text",
         "origin": {
@@ -103,13 +92,24 @@
         }
       },
       {
+        "ordinal": 8,
+        "name": "map_webhook_role_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "map_alerts",
+            "name": "map_webhook_role_id"
+          }
+        }
+      },
+      {
         "ordinal": 9,
-        "name": "discord_role_id?",
+        "name": "role_name?",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "map_webhook_roles",
-            "name": "discord_role_id"
+            "name": "name"
           }
         }
       },
@@ -137,6 +137,17 @@
       },
       {
         "ordinal": 12,
+        "name": "target_system_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "solar_systems",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
         "name": "origin_solar_system_id",
         "type_info": "Int8",
         "origin": {
@@ -147,7 +158,18 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
+        "name": "origin_system_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "solar_systems",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
         "name": "max_jumps",
         "type_info": "Int4",
         "origin": {
@@ -158,7 +180,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 16,
         "name": "ship_type",
         "type_info": "Text",
         "origin": {
@@ -169,7 +191,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 17,
         "name": "jdc_level",
         "type_info": "Int4",
         "origin": {
@@ -180,7 +202,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 18,
         "name": "fuel_days",
         "type_info": "Int4",
         "origin": {
@@ -191,7 +213,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 19,
         "name": "structure_events",
         "type_info": "TextArray",
         "origin": {
@@ -202,7 +224,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 20,
         "name": "filters",
         "type_info": "Jsonb",
         "origin": {
@@ -213,7 +235,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 21,
         "name": "filter_match",
         "type_info": "Text",
         "origin": {
@@ -224,7 +246,18 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 22,
+        "name": "route",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "map_alerts",
+            "name": "route"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
         "name": "is_active",
         "type_info": "Bool",
         "origin": {
@@ -233,16 +266,67 @@
             "name": "is_active"
           }
         }
+      },
+      {
+        "ordinal": 24,
+        "name": "disabled_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "map_alerts",
+            "name": "disabled_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 25,
+        "name": "last_fired_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "map_alerts",
+            "name": "last_fired_at"
+          }
+        }
+      },
+      {
+        "ordinal": 26,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "map_alerts",
+            "name": "created_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
       false,
       false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
       true,
       false,
       false,
@@ -250,19 +334,8 @@
       false,
       true,
       true,
-      false,
-      false,
-      true,
-      true,
-      false,
-      true,
-      true,
-      true,
-      true,
-      false,
-      false,
       false
     ]
   },
-  "hash": "21396c6e3c826184290739e440e95a0244fc23fe7e2059ec7fc6b4146dff86b7"
+  "hash": "aadf6afac46337a0d42746a3782c01ae15e197db62f5fb1f0e70305ff2305a43"
 }

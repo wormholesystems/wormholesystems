@@ -21,6 +21,8 @@ const ZARZAKH: i64 = 30100000;
 #[derive(Debug)]
 pub struct Universe {
     adjacency: HashMap<i64, Vec<i64>>,
+    /// Security by system, for a route that prefers one kind of space.
+    security: HashMap<i64, f64>,
 }
 
 impl Universe {
@@ -39,11 +41,39 @@ impl Universe {
                 .or_default()
                 .push(row.destination_system_id);
         }
-        Ok(Universe { adjacency })
+        let security = sqlx::query!("select id, security_status from solar_systems")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|row| (row.id, row.security_status))
+            .collect();
+        Ok(Universe {
+            adjacency,
+            security,
+        })
     }
 
-    fn neighbours(&self, id: i64) -> &[i64] {
+    pub(super) fn neighbours(&self, id: i64) -> &[i64] {
         self.adjacency.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// A system's true security, zero for one the SDE does not know.
+    pub(super) fn security(&self, id: i64) -> f64 {
+        self.security.get(&id).copied().unwrap_or(0.0)
+    }
+
+    /// A universe of these gates, each open both ways, for a test.
+    #[cfg(test)]
+    pub(super) fn of(gates: &[(i64, i64)], security: &[(i64, f64)]) -> Universe {
+        let mut adjacency: HashMap<i64, Vec<i64>> = HashMap::new();
+        for (a, b) in gates {
+            adjacency.entry(*a).or_default().push(*b);
+            adjacency.entry(*b).or_default().push(*a);
+        }
+        Universe {
+            adjacency,
+            security: security.iter().copied().collect(),
+        }
     }
 }
 
@@ -192,12 +222,7 @@ mod tests {
 
     /// A line of five systems: 1 - 2 - 3 - 4 - 5.
     fn line() -> Universe {
-        let mut adjacency: HashMap<i64, Vec<i64>> = HashMap::new();
-        for id in 1..5 {
-            adjacency.entry(id).or_default().push(id + 1);
-            adjacency.entry(id + 1).or_default().push(id);
-        }
-        Universe { adjacency }
+        Universe::of(&[(1, 2), (2, 3), (3, 4), (4, 5)], &[])
     }
 
     #[test]

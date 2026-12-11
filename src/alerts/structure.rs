@@ -299,6 +299,7 @@ mod tests {
             mention: crate::alerts::AlertMention::None,
             target_solar_system_id: None,
             origin_solar_system_id: None,
+            route: crate::alerts::route::AlertRoute::default(),
             max_jumps: 0,
             ship_type: None,
             jdc_level: None,

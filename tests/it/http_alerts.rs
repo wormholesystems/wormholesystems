@@ -124,6 +124,56 @@ async fn a_proximity_alert_keeps_its_starting_point() {
     );
 }
 
+/// The route choices are stored with the alert and come back as they were sent. Left out
+/// they are the defaults, and they belong to an alert with a starting point.
+#[tokio::test]
+async fn a_proximity_alert_keeps_its_route_choices() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    let cookie = session_cookie(&pool, w.owner).await;
+    let webhook_id = make_webhook(&pool, &cookie, w.map_id, "ops").await;
+    let base = format!("/api/maps/{}/alerts", w.map_id);
+
+    let mut alert = killmail_alert("home to jita", webhook_id);
+    alert["kind"] = json!("proximity");
+    alert["target_solar_system_id"] = json!(common::SYS_A);
+    alert["origin_solar_system_id"] = json!(common::SYS_C);
+    let plain = request_json(app(&pool), "POST", &base, Some(&cookie), alert.clone()).await;
+    assert_eq!(plain.status, StatusCode::OK);
+    assert_eq!(plain.body["route"]["preference"], "shorter");
+    assert_eq!(plain.body["route"]["allow_time_status"], "expired");
+    assert_eq!(plain.body["route"]["use_wormholes"], true);
+
+    alert["route"] = json!({
+        "preference": "safer",
+        "security_penalty": 80,
+        "allow_time_status": "stable",
+        "allow_mass_status": "reduced",
+        "min_size": "large",
+        "use_wormholes": true,
+        "use_evescout": true,
+    });
+    let chosen = request_json(app(&pool), "POST", &base, Some(&cookie), alert.clone()).await;
+    assert_eq!(chosen.status, StatusCode::OK);
+    assert_eq!(chosen.body["route"], alert["route"]);
+
+    alert["route"]["security_penalty"] = json!(101);
+    let heavy = request_json(app(&pool), "POST", &base, Some(&cookie), alert.clone()).await;
+    assert_eq!(heavy.status, StatusCode::BAD_REQUEST);
+
+    alert["route"]["security_penalty"] = json!(80);
+    alert
+        .as_object_mut()
+        .unwrap()
+        .remove("origin_solar_system_id");
+    let nowhere = request_json(app(&pool), "POST", &base, Some(&cookie), alert).await;
+    assert_eq!(nowhere.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        nowhere.body["error"],
+        "only an alert with a starting point chooses its route"
+    );
+}
+
 #[tokio::test]
 async fn a_destination_from_another_map_is_refused() {
     let (pool, _db) = common::db::fresh().await;
@@ -278,6 +328,7 @@ async fn a_bot_channel_alert_keeps_its_channel_and_ping_when_edited() {
             mention: AlertMention::Role,
             target_solar_system_id: None,
             origin_solar_system_id: None,
+            route: wormholesystems::alerts::route::AlertRoute::default(),
             max_jumps: 5,
             ship_type: None,
             jdc_level: None,
