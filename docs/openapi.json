@@ -7391,6 +7391,63 @@
           "everyone"
         ]
       },
+      "AlertRoute": {
+        "type": "object",
+        "description": "How a proximity alert with a starting point picks its route. The defaults take every\nhole and the fewest gate jumps, which is what such an alert did before it could choose.",
+        "properties": {
+          "allow_mass_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MassStatus",
+                "description": "Worst wormhole mass still routed through."
+              }
+            ],
+            "default": "critical"
+          },
+          "allow_time_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimeStatus",
+                "description": "Worst wormhole lifetime still routed through."
+              }
+            ],
+            "default": "expired"
+          },
+          "min_size": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WormholeSize",
+                "description": "The smallest wormhole still routed through: `small` takes every hole. One nobody\nhas sized yet is taken whatever this says."
+              }
+            ],
+            "default": "small"
+          },
+          "preference": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoutePreference"
+              }
+            ],
+            "default": "shorter"
+          },
+          "security_penalty": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0-100, how much the security preference weighs, as in the route planner.",
+            "default": 50
+          },
+          "use_evescout": {
+            "type": "boolean",
+            "description": "Whether EVE Scout's public holes out of Thera and Turnur are route edges.",
+            "default": false
+          },
+          "use_wormholes": {
+            "type": "boolean",
+            "description": "Whether the chain's own holes are route edges. Off routes over stargates alone.",
+            "default": true
+          }
+        }
+      },
       "AliasScheme": {
         "type": "string",
         "description": "How a chain names itself: the sequence an alias suggestion walks.",
@@ -8605,6 +8662,7 @@
           "kind",
           "delivery",
           "mention",
+          "route",
           "max_jumps",
           "structure_events",
           "filters",
@@ -8718,6 +8776,10 @@
               "string",
               "null"
             ]
+          },
+          "route": {
+            "$ref": "#/components/schemas/AlertRoute",
+            "description": "Proximity with a starting point only: how the route from there is chosen."
           },
           "ship_type": {
             "oneOf": [
@@ -11337,6 +11399,10 @@
             ],
             "format": "int64",
             "description": "Proximity only: measure from here through the chain instead of from the nearest\nmapped system."
+          },
+          "route": {
+            "$ref": "#/components/schemas/AlertRoute",
+            "description": "Proximity with a starting point only: which holes the route takes and what it\nprefers, as the route planner has them. Left out, it takes every hole and the\nfewest gate jumps."
           },
           "ship_type": {
             "oneOf": [

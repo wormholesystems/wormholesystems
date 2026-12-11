@@ -84,6 +84,24 @@ impl Inbox {
         Inbox { url, messages }
     }
 
+    /// The value of a named field of each message, where it has one.
+    fn fields(&self, name: &str) -> Vec<Option<String>> {
+        self.messages
+            .lock()
+            .expect("mutex poisoned")
+            .iter()
+            .map(|m| {
+                m["embeds"][0]["fields"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|field| field["name"] == name)
+                    .and_then(|field| field["value"].as_str())
+                    .map(str::to_string)
+            })
+            .collect()
+    }
+
     fn descriptions(&self) -> Vec<String> {
         self.messages
             .lock()
@@ -429,6 +447,70 @@ async fn a_connection_that_completes_the_route_fires_once() {
         runtime.send(&pool, out).await;
     }
     assert_eq!(inbox.descriptions().len(), 1);
+}
+
+/// Give a connection's hole a lifetime, as marking it on the map would.
+async fn mark_lifetime(pool: &PgPool, connection_id: i64, lifetime: &str) {
+    sqlx::query(
+        "update wormholes set time_status = $2::time_status
+         where id = (select wormhole_id from map_connections where id = $1)",
+    )
+    .bind(connection_id)
+    .bind(lifetime)
+    .execute(pool)
+    .await
+    .expect("update wormholes");
+}
+
+/// The message says what is wrong with a hole on the way, whatever the alert takes.
+#[tokio::test]
+async fn the_message_warns_about_a_dying_hole_on_the_route() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    seed_gates(&pool).await;
+    let inbox = Inbox::start().await;
+    proximity_alert(&pool, w.map_id, &inbox, SYS_F, Some(SYS_A), 2).await;
+    let runtime = Runtime::load(&pool, None, PUBLIC_URL.into()).await.unwrap();
+
+    let a = place(&pool, &runtime, w.owner, w.map_id, SYS_A).await;
+    let e = place(&pool, &runtime, w.owner, w.map_id, SYS_E).await;
+    let connection = common::map::connect(&pool, w.owner, w.map_id, a, e).await;
+    mark_lifetime(&pool, connection.id, "eol").await;
+    for out in runtime.connected(&pool, w.map_id, connection.id).await {
+        runtime.send(&pool, out).await;
+    }
+    assert_eq!(
+        inbox.fields("Hazards"),
+        vec![Some("Jita → Tunttaras: end of life".to_string())]
+    );
+}
+
+/// An alert that only takes healthy holes does not count a dying one as a way there.
+#[tokio::test]
+async fn an_alert_does_not_route_through_a_hole_it_does_not_take() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    seed_gates(&pool).await;
+    let inbox = Inbox::start().await;
+    let alert = proximity_alert(&pool, w.map_id, &inbox, SYS_F, Some(SYS_A), 2).await;
+    sqlx::query(r#"update map_alerts set route = '{"allow_time_status": "stable"}' where id = $1"#)
+        .bind(alert)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let runtime = Runtime::load(&pool, None, PUBLIC_URL.into()).await.unwrap();
+
+    let a = place(&pool, &runtime, w.owner, w.map_id, SYS_A).await;
+    let e = place(&pool, &runtime, w.owner, w.map_id, SYS_E).await;
+    let connection = common::map::connect(&pool, w.owner, w.map_id, a, e).await;
+    mark_lifetime(&pool, connection.id, "eol").await;
+    for out in runtime.connected(&pool, w.map_id, connection.id).await {
+        runtime.send(&pool, out).await;
+    }
+    assert!(
+        inbox.descriptions().is_empty(),
+        "the only way within two jumps is through a hole at end of life"
+    );
 }
 
 /// Without a starting point the distance is the placed system's own, and a wormhole

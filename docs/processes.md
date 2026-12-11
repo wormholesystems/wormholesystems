@@ -264,6 +264,12 @@ costs messages and never holds up anything else (`src/alerts/mod.rs`).
   subscriber to every map's events (a placement for proximity and jump range, a wormhole
   for proximity); killmails by a worker the ingest hands them to; structure events and
   fuel timers by the [structure watch](#structure-watch) as it reads them.
+- A proximity alert with a starting point chooses its route as the client's planner
+  does (`alerts::route`): `map_alerts.route` holds the planner's settings for it, and the
+  chain is read with each hole's lifetime, mass and size so the search can leave holes
+  out and the message can name what is wrong with the ones it crossed. Gate jumps are
+  what it counts and what the security preference weighs; a wormhole is free. EVE Scout's
+  holes are read, from the feed's one-minute cache, only when such an alert asks for them.
 - The active alerts are cached in memory. Any change logged to `map_alert_events` (which
   every write to an alert or its destination is) invalidates the copy at once, and it is
   reloaded at least every minute regardless.

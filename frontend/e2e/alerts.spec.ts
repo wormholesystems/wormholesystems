@@ -107,6 +107,55 @@ test('a proximity alert needs a system, and reports it', async ({ page, api }) =
 	expect(alerts[0].target_solar_system_id).toBe(JITA);
 });
 
+test('a proximity alert with a starting point chooses its route', async ({ page, api }) => {
+	const mapId = await createMap(api, 'E2E AlertRoute');
+	await gotoApp(page, `/maps/${mapId}/settings/alerts`);
+
+	await addDestination(page, 'Intel');
+	await page.getByTestId('alert-new').click();
+	await page.getByTestId('alert-name').fill('Home to Jita');
+	await page.getByTestId('alert-destination').click();
+	await page.getByRole('option', { name: 'Intel' }).click();
+	await page.getByTestId('alert-kind').click();
+	await page.getByRole('option', { name: 'System near the chain' }).click();
+	await page.getByTestId('system-picker-pick a system').click();
+	await page.getByPlaceholder('Search…').fill('jita');
+	await page.getByTestId('picker-result').first().click();
+
+	// Measured from nowhere in particular there is no route to have a say about.
+	await expect(page.getByTestId('alert-route')).toHaveCount(0);
+
+	await page.getByTestId('system-picker-anywhere on the chain').click();
+	await page.getByPlaceholder('Search…').fill('perimeter');
+	await page.getByTestId('picker-result').first().click();
+	await expect(page.getByTestId('alert-route')).toBeVisible();
+
+	await page.getByTestId('alert-route-preference').click();
+	await page.getByRole('option', { name: 'Safer' }).click();
+	await page.getByTestId('alert-route-allow_time_status').click();
+	await page.getByRole('option', { name: 'Healthy only' }).click();
+	await page.getByTestId('alert-route-min_size').click();
+	await page.getByRole('option', { name: 'Large and up' }).click();
+	await page.getByTestId('alert-route-evescout').click();
+	await page.getByTestId('alert-save').click();
+	await expect(page.getByTestId('alert-row')).toContainText('Home to Jita');
+
+	const alerts = await (await api.get(`/api/maps/${mapId}/alerts`)).json();
+	expect(alerts[0].route).toMatchObject({
+		preference: 'safer',
+		allow_time_status: 'stable',
+		allow_mass_status: 'critical',
+		min_size: 'large',
+		use_wormholes: true,
+		use_evescout: true,
+	});
+
+	// Editing shows what was chosen.
+	await page.getByTestId('alert-row').getByTestId('alert-edit').click();
+	await expect(page.getByTestId('alert-route-preference')).toContainText('Safer');
+	await expect(page.getByTestId('alert-route-min_size')).toContainText('Large and up');
+});
+
 test('members cannot see or change a map alerts', async ({ page, api, browser }) => {
 	const mapId = await createMap(api, 'E2E AlertGating');
 	const member = await createIdentity(37);

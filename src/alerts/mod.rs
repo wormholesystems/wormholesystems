@@ -10,6 +10,7 @@ pub mod jump_range;
 pub mod killmail;
 pub mod place;
 pub mod proximity;
+pub mod route;
 pub mod ships;
 pub mod structure;
 
@@ -65,6 +66,9 @@ struct Snapshot {
 /// process so none of them is rebuilt per killmail.
 pub struct Runtime {
     universe: proximity::Universe,
+    /// EVE Scout's feed, for the alerts that route through its holes. Absent, they route
+    /// without.
+    eve_scout: Option<Arc<crate::integrations::eve_scout::EveScout>>,
     http: reqwest::Client,
     /// Absent unless a bot is configured; only channel and direct-message delivery need it.
     bot_token: Option<String>,
@@ -105,6 +109,7 @@ impl Runtime {
             bot_token,
             public_url,
             universe: proximity::Universe::load(pool).await?,
+            eve_scout: None,
             http,
             cache: Mutex::new(None),
             outbox,
@@ -178,6 +183,40 @@ impl Runtime {
         out
     }
 
+    /// Let alerts that ask for it route through EVE Scout's public holes.
+    #[must_use]
+    pub fn with_eve_scout(
+        mut self,
+        eve_scout: Arc<crate::integrations::eve_scout::EveScout>,
+    ) -> Runtime {
+        self.eve_scout = Some(eve_scout);
+        self
+    }
+
+    /// EVE Scout's holes as route edges, read only when one of these alerts would take
+    /// them: the feed is somebody else's server.
+    async fn scout_edges(&self, alerts: &[Alert]) -> Vec<route::Edge> {
+        let wanted = alerts
+            .iter()
+            .any(|alert| alert.origin_solar_system_id.is_some() && alert.route.use_evescout);
+        let Some(eve_scout) = self.eve_scout.as_ref().filter(|_| wanted) else {
+            return Vec::new();
+        };
+        eve_scout
+            .connections()
+            .await
+            .iter()
+            .map(|hole| route::Edge {
+                a: hole.hub_solar_system_id,
+                b: hole.solar_system_id,
+                via: route::Via::EveScout,
+                mass: Some(hole.mass_status),
+                time: Some(hole.time_status),
+                size: hole.hole().size,
+            })
+            .collect()
+    }
+
     /// Re-evaluate a map's alerts after its shape changed. A new system can put a target
     /// within gate range, within jump range, or neither, so both kinds fire from here.
     pub async fn placed(
@@ -189,6 +228,7 @@ impl Runtime {
         let mut out = Vec::new();
         let proximity = self.of_kind(pool, AlertKind::Proximity, Some(map_id)).await;
         if !proximity.is_empty() {
+            let scout = self.scout_edges(&proximity).await;
             out.extend(
                 place::evaluate(
                     pool,
@@ -196,6 +236,7 @@ impl Runtime {
                     &proximity,
                     map_id,
                     place::Occasion::Placed(map_solar_system_id),
+                    &scout,
                     &self.public_url,
                 )
                 .await,
@@ -227,12 +268,14 @@ impl Runtime {
         else {
             return Vec::new();
         };
+        let scout = self.scout_edges(&proximity).await;
         place::evaluate(
             pool,
             &self.universe,
             &proximity,
             map_id,
             place::Occasion::Connected(ends.from_system, ends.to_system),
+            &scout,
             &self.public_url,
         )
         .await
@@ -570,6 +613,8 @@ pub struct Alert {
     /// Proximity only: measure from here through the chain, rather than from whichever
     /// mapped system is nearest the target.
     pub origin_solar_system_id: Option<i64>,
+    /// Proximity with a starting point only: how the route from there is chosen.
+    pub route: route::AlertRoute,
     pub max_jumps: i32,
     /// Jump range only: which hull's range is being measured, and the pilot's JDC level.
     pub ship_type: Option<ships::JumpShip>,
@@ -599,7 +644,7 @@ async fn fetch_active(pool: &PgPool, kind: Option<AlertKind>) -> sqlx::Result<Ve
                   a.mention, a.target_solar_system_id, a.origin_solar_system_id,
                   a.max_jumps, a.ship_type, a.jdc_level, a.fuel_days,
                   a.structure_events,
-                  a.filters, a.filter_match, a.is_active
+                  a.filters, a.filter_match, a.route, a.is_active
            from map_alerts a
            left join map_webhooks w on w.id = a.map_webhook_id
            left join map_webhook_roles r on r.id = a.map_webhook_role_id
@@ -615,13 +660,22 @@ async fn fetch_active(pool: &PgPool, kind: Option<AlertKind>) -> sqlx::Result<Ve
             // A row that no longer decodes is skipped loudly rather than coerced into a
             // default: a corrupt `delivery` must not quietly become a webhook post, and
             // corrupt `filters` must not become "match every kill".
-            let (Some(kind), Some(delivery), Some(mention), Some(filter_match), Ok(filters)) = (
+            let (
+                Some(kind),
+                Some(delivery),
+                Some(mention),
+                Some(filter_match),
+                Ok(filters),
+                Ok(route),
+            ) = (
                 AlertKind::from_db(&row.kind),
                 AlertDelivery::from_db(&row.delivery),
                 AlertMention::from_db(&row.mention),
                 filters::Match::from_db(&row.filter_match),
                 serde_json::from_value(row.filters),
-            ) else {
+                serde_json::from_value(row.route),
+            )
+            else {
                 tracing::warn!(
                     "alerts: skipping alert {} ({}): row does not decode",
                     row.id,
@@ -643,6 +697,7 @@ async fn fetch_active(pool: &PgPool, kind: Option<AlertKind>) -> sqlx::Result<Ve
                 mention,
                 target_solar_system_id: row.target_solar_system_id,
                 origin_solar_system_id: row.origin_solar_system_id,
+                route,
                 max_jumps: row.max_jumps,
                 ship_type: row.ship_type.as_deref().and_then(ships::JumpShip::from_db),
                 jdc_level: row.jdc_level,

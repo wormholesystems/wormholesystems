@@ -3,6 +3,7 @@
 import type { AlertDelivery } from '$lib/api/types/AlertDelivery';
 import type { AlertKind } from '$lib/api/types/AlertKind';
 import type { AlertMention } from '$lib/api/types/AlertMention';
+import type { AlertRoute } from '$lib/api/types/AlertRoute';
 import type { Match } from '$lib/api/types/Match';
 import type { JumpShip } from '$lib/api/types/JumpShip';
 import type { Rule } from '$lib/api/types/Rule';
@@ -15,6 +16,25 @@ function needsTarget(kind: AlertKind): boolean {
 	return kind === 'proximity' || kind === 'jump_range';
 }
 
+/**
+ * What an alert that never chose its route does: every hole, fewest gate jumps. The same
+ * defaults the server fills in (`AlertRoute::default`).
+ */
+export const DEFAULT_ALERT_ROUTE: AlertRoute = {
+	preference: 'shorter',
+	security_penalty: 50,
+	allow_time_status: 'expired',
+	allow_mass_status: 'critical',
+	min_size: 'small',
+	use_wormholes: true,
+	use_evescout: false,
+};
+
+/** Only a proximity alert with a starting point has a route to choose. */
+export function choosesRoute(draft: Pick<AlertDraft, 'kind' | 'origin'>): boolean {
+	return draft.kind === 'proximity' && draft.origin !== null;
+}
+
 export interface AlertDraft {
 	name: string;
 	kind: AlertKind;
@@ -25,6 +45,8 @@ export interface AlertDraft {
 	target: number | null;
 	/** Proximity only: measure from here through the chain instead of from the nearest mapped system. */
 	origin: number | null;
+	/** With a starting point only: how the route from there is chosen. */
+	route: AlertRoute;
 	maxJumps: number;
 	shipType: JumpShip;
 	jdcLevel: number;
@@ -70,6 +92,7 @@ export function toSaveAlert(draft: AlertDraft): SaveAlert {
 		mention: draft.mention,
 		target_solar_system_id: needsTarget(draft.kind) ? (draft.target ?? undefined) : undefined,
 		origin_solar_system_id: draft.kind === 'proximity' ? (draft.origin ?? undefined) : undefined,
+		route: choosesRoute(draft) ? draft.route : DEFAULT_ALERT_ROUTE,
 		// A structure alert measures nothing in jumps; the column still wants a number.
 		max_jumps: isStructureKind(draft.kind) ? 0 : draft.maxJumps,
 		ship_type: draft.kind === 'jump_range' ? draft.shipType : undefined,

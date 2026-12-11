@@ -14,7 +14,9 @@ use sqlx::PgPool;
 
 use super::delivery::{Embed, Field, Footer, Image, security_color};
 use super::proximity::{self, Universe};
+use super::route::{Edge, Via};
 use super::{Alert, Outgoing, filters};
+use crate::maps::{ConnectionType, MassStatus, TimeStatus, WormholeSize};
 use crate::util::security::ccp_round_security;
 
 /// Everything a message needs to say about one kill.
@@ -186,6 +188,8 @@ async fn system_name(pool: &PgPool, id: i64) -> sqlx::Result<System> {
 pub struct Chain {
     pub systems: Vec<i64>,
     pub edges: Vec<(i64, i64)>,
+    /// The same connections with what is known of each hole, for a route that is choosy.
+    pub holes: Vec<super::route::Edge>,
     /// The map's ignore list, which no route through the chain may pass.
     pub ignored: Vec<i64>,
 }
@@ -205,24 +209,42 @@ pub async fn chain_of(pool: &PgPool, map_id: i64) -> Option<Chain> {
     if systems.is_empty() {
         return None;
     }
-    let edges = sqlx::query!(
-        "select a.solar_system_id as from_id, b.solar_system_id as to_id
-         from map_connections c
-         join map_solar_systems a on a.id = c.from_system
-         join map_solar_systems b on b.id = c.to_system
-         where c.map_id in (select id from maps where coalesce(parent_id, id) = map_root($1))",
+    let holes: Vec<Edge> = sqlx::query!(
+        r#"select a.solar_system_id as from_id, b.solar_system_id as to_id,
+                  c.type as "kind: ConnectionType",
+                  w.mass_status as "mass_status?: MassStatus",
+                  w.time_status as "time_status?: TimeStatus",
+                  w.size as "size?: WormholeSize"
+           from map_connections c
+           join map_solar_systems a on a.id = c.from_system
+           join map_solar_systems b on b.id = c.to_system
+           left join wormholes w on w.id = c.wormhole_id
+           where c.map_id in (select id from maps where coalesce(parent_id, id) = map_root($1))"#,
         map_id,
     )
     .fetch_all(pool)
     .await
     .ok()?
     .into_iter()
-    .filter_map(|row| Some((row.from_id?, row.to_id?)))
+    .filter_map(|row| {
+        Some(Edge {
+            a: row.from_id?,
+            b: row.to_id?,
+            via: match row.kind {
+                ConnectionType::Wormhole => Via::Wormhole,
+                ConnectionType::Stargate => Via::Bridge,
+            },
+            mass: row.mass_status,
+            time: row.time_status,
+            size: row.size,
+        })
+    })
     .collect();
     let ignored = crate::maps::ignored::ignored_ids(pool, map_id).await.ok()?;
     Some(Chain {
         systems,
-        edges,
+        edges: holes.iter().map(|edge| (edge.a, edge.b)).collect(),
+        holes,
         ignored,
     })
 }
