@@ -317,6 +317,17 @@ async fn a_discord_alert_is_refused_for_the_same_reasons_as_on_the_page() {
         .await,
         "Pick a role only when the mention is A role."
     );
+    let route_without_start = format!(
+        r#"[{{"name":"alert-dm","type":2,"options":[{{"name":"proximity","type":1,"options":[
+             {{"name":"map","value":"{}"}},{{"name":"system","value":"{}"}},
+             {{"name":"jumps","value":5}},{{"name":"size","value":"large"}}]}}]}}]"#,
+        w.map_id,
+        common::SYS_A
+    );
+    assert_eq!(
+        command(&pool, &in_dm("9001"), &route_without_start).await,
+        "Please select a starting point with `from` to use the route options like prefer, lifetime, mass and size."
+    );
     assert!(
         wormholesystems::maps::alerts::list(&pool, w.map_id)
             .await

@@ -8,11 +8,12 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
+use crate::alerts::route::AlertRoute;
 use crate::alerts::ships::JumpShip;
 use crate::alerts::{AlertDelivery, AlertKind, AlertMention, filters};
 use crate::app::AppState;
 use crate::maps::alerts::{SaveAlert, Toggle};
-use crate::maps::{MapError, Role};
+use crate::maps::{MapError, MassStatus, Role, RoutePreference, TimeStatus, WormholeSize};
 
 use super::interactions::{CommandData, CommandOption, Interaction, Permission, focused, option};
 
@@ -91,6 +92,74 @@ pub fn definition() -> Value {
     })
 }
 
+/// How a proximity alert chooses the route from its starting point, worded as on the
+/// alerts page. All optional: left out, the alert takes every hole and the fewest jumps.
+fn route_options() -> Vec<Value> {
+    let choice = |name: &str, description: &str, choices: &[(&str, &str)]| {
+        json!({
+            "type": 3, "name": name, "description": description, "required": false,
+            "choices": choices.iter()
+                .map(|(label, value)| json!({ "name": label, "value": value }))
+                .collect::<Vec<_>>()
+        })
+    };
+    vec![
+        choice(
+            "prefer",
+            "Which route from the starting point counts",
+            &[
+                ("Shortest", RoutePreference::Shorter.as_str()),
+                ("Safer", RoutePreference::Safer.as_str()),
+                ("Less secure", RoutePreference::LessSecure.as_str()),
+            ],
+        ),
+        json!({
+            "type": 4, "name": "weight",
+            "description": "How hard to lean on safer or less secure, 0 to 100",
+            "required": false, "min_value": 0, "max_value": 100
+        }),
+        choice(
+            "lifetime",
+            "The worst wormhole lifetime the route still takes",
+            &[
+                ("Anything", TimeStatus::Expired.as_str()),
+                ("Not expired", TimeStatus::Critical.as_str()),
+                ("Not critical", TimeStatus::Eol.as_str()),
+                ("Healthy only", TimeStatus::Stable.as_str()),
+            ],
+        ),
+        choice(
+            "mass",
+            "The worst wormhole mass the route still takes",
+            &[
+                ("Anything", MassStatus::Critical.as_str()),
+                ("Not critical", MassStatus::Reduced.as_str()),
+                ("Fresh only", MassStatus::Stable.as_str()),
+            ],
+        ),
+        choice(
+            "size",
+            "The smallest wormhole the route still takes",
+            &[
+                ("Any size", WormholeSize::Small.as_str()),
+                ("Medium and up", WormholeSize::Medium.as_str()),
+                ("Large and up", WormholeSize::Large.as_str()),
+                ("Very large only", WormholeSize::Xl.as_str()),
+            ],
+        ),
+        json!({
+            "type": 5, "name": "chain",
+            "description": "Route through the chain's wormholes (on unless you say no)",
+            "required": false
+        }),
+        json!({
+            "type": 5, "name": "eve-scout",
+            "description": "Route through EVE Scout's Thera and Turnur holes",
+            "required": false
+        }),
+    ]
+}
+
 /// One destination's worth of alert subcommands. Discord nests a command at most two deep,
 /// so the destination is a group and each kind is a subcommand under it; the channel group
 /// carries the mention options, which a direct message has no use for.
@@ -161,7 +230,10 @@ fn alert_group(name: &str, description: &str, delivery: AlertDelivery) -> Value 
             {
                 "type": 1, "name": "proximity",
                 "description": "The chain comes within gate jumps of a system",
-                "options": options(vec![map.clone(), system.clone(), jumps.clone()], vec![from])
+                "options": options(
+                    vec![map.clone(), system.clone(), jumps.clone()],
+                    std::iter::once(from).chain(route_options()).collect()
+                )
             },
             {
                 "type": 1, "name": "jump-range",
@@ -290,6 +362,8 @@ struct AlertRequest {
     ship: Option<JumpShip>,
     jdc: Option<i64>,
     days: Option<i64>,
+    /// How a proximity alert picks its route; the defaults where nothing was said.
+    route: AlertRoute,
     /// Absent for a direct message, which pings nobody.
     mention: Option<AlertMention>,
     role: Option<String>,
@@ -309,6 +383,28 @@ fn parse_alert(group: &CommandOption, delivery: AlertDelivery) -> Action<'_> {
     };
     let integer = |name: &str| option(&variant.options, name).and_then(CommandOption::integer);
     let string = |name: &str| option(&variant.options, name).and_then(|o| o.string());
+    let boolean = |name: &str| option(&variant.options, name).and_then(CommandOption::boolean);
+    let defaults = AlertRoute::default();
+    let route = AlertRoute {
+        preference: string("prefer")
+            .and_then(RoutePreference::from_db)
+            .unwrap_or(defaults.preference),
+        // Out of range is left for the save to refuse, the same as from the alerts page.
+        security_penalty: integer("weight").map_or(defaults.security_penalty, |weight| {
+            i32::try_from(weight).unwrap_or(i32::MAX)
+        }),
+        allow_time_status: string("lifetime")
+            .and_then(TimeStatus::from_db)
+            .unwrap_or(defaults.allow_time_status),
+        allow_mass_status: string("mass")
+            .and_then(MassStatus::from_db)
+            .unwrap_or(defaults.allow_mass_status),
+        min_size: string("size")
+            .and_then(WormholeSize::from_db)
+            .unwrap_or(defaults.min_size),
+        use_wormholes: boolean("chain").unwrap_or(defaults.use_wormholes),
+        use_evescout: boolean("eve-scout").unwrap_or(defaults.use_evescout),
+    };
     Action::AlertCreate(AlertRequest {
         delivery,
         kind,
@@ -319,6 +415,7 @@ fn parse_alert(group: &CommandOption, delivery: AlertDelivery) -> Action<'_> {
         ship: string("ship").and_then(JumpShip::from_db),
         jdc: integer("jdc"),
         days: integer("days"),
+        route,
         mention: string("mention").and_then(AlertMention::from_db),
         role: string("role").map(str::to_string),
     })
@@ -466,6 +563,26 @@ fn denied_in_channel(interaction: &Interaction, mention: AlertMention) -> Option
     None
 }
 
+/// Where the alert measures from, when the command named a place. The route options
+/// choose a route from there, so asking for one without it is refused.
+async fn starting_point(
+    state: &AppState,
+    request: &AlertRequest,
+) -> Result<Option<(i64, String)>, &'static str> {
+    let Some(id) = request.from else {
+        if request.route != AlertRoute::default() {
+            return Err(NEEDS_STARTING_POINT);
+        }
+        return Ok(None);
+    };
+    match system_name(state, id).await {
+        Some(name) => Ok(Some((id, name))),
+        None => Err("That starting point is unavailable."),
+    }
+}
+
+const NEEDS_STARTING_POINT: &str = "Please select a starting point with `from` to use the route options like prefer, lifetime, mass and size.";
+
 async fn create_alert(
     state: &AppState,
     user_id: i64,
@@ -504,12 +621,9 @@ async fn create_alert(
             None => return "That system is unavailable.".into(),
         },
     };
-    let origin = match request.from {
-        None => None,
-        Some(id) => match system_name(state, id).await {
-            Some(name) => Some((id, name)),
-            None => return "That starting point is unavailable.".into(),
-        },
+    let origin = match starting_point(state, &request).await {
+        Ok(origin) => origin,
+        Err(reply) => return reply.into(),
     };
 
     let role_id = match (request.role.as_deref(), mention) {
@@ -551,7 +665,7 @@ async fn create_alert(
         mention,
         target_solar_system_id: target.as_ref().map(|(id, _)| *id),
         origin_solar_system_id: origin.as_ref().map(|(id, _)| *id),
-        route: crate::alerts::route::AlertRoute::default(),
+        route: request.route,
         max_jumps: jumps,
         ship_type: request.ship,
         jdc_level,
@@ -1071,7 +1185,19 @@ mod tests {
             };
             assert_eq!(
                 names(&variant("proximity")["options"]),
-                expected(&["map", "system", "jumps"], &["from"])
+                expected(
+                    &["map", "system", "jumps"],
+                    &[
+                        "from",
+                        "prefer",
+                        "weight",
+                        "lifetime",
+                        "mass",
+                        "size",
+                        "chain",
+                        "eve-scout"
+                    ]
+                )
             );
             assert_eq!(
                 names(&variant("jump-range")["options"]),
@@ -1120,7 +1246,11 @@ mod tests {
                  {"name":"proximity","type":1,"options":[
                      {"name":"map","value":"7"},{"name":"system","value":"30000142"},
                      {"name":"jumps","value":5},{"name":"mention","value":"role"},
-                     {"name":"from","value":"30000144"},{"name":"role","value":"77"}]}]}]}"#,
+                     {"name":"from","value":"30000144"},{"name":"prefer","value":"safer"},
+                     {"name":"weight","value":80},{"name":"lifetime","value":"eol"},
+                     {"name":"mass","value":"reduced"},{"name":"size","value":"large"},
+                     {"name":"chain","value":true},{"name":"eve-scout","value":true},
+                     {"name":"role","value":"77"}]}]}]}"#,
         );
         assert_eq!(
             parse(&channel),
@@ -1134,6 +1264,15 @@ mod tests {
                 ship: None,
                 jdc: None,
                 days: None,
+                route: AlertRoute {
+                    preference: RoutePreference::Safer,
+                    security_penalty: 80,
+                    allow_time_status: TimeStatus::Eol,
+                    allow_mass_status: MassStatus::Reduced,
+                    min_size: WormholeSize::Large,
+                    use_wormholes: true,
+                    use_evescout: true,
+                },
                 mention: Some(AlertMention::Role),
                 role: Some("77".into()),
             })
@@ -1157,6 +1296,7 @@ mod tests {
                 ship: Some(JumpShip::Carrier),
                 jdc: Some(4),
                 days: None,
+                route: AlertRoute::default(),
                 mention: None,
                 role: None,
             })
@@ -1181,7 +1321,7 @@ mod tests {
             mention: AlertMention::None,
             target_solar_system_id: None,
             origin_solar_system_id: None,
-            route: crate::alerts::route::AlertRoute::default(),
+            route: AlertRoute::default(),
             max_jumps: 5,
             ship_type: Some(JumpShip::Dreadnought),
             jdc_level: Some(5),

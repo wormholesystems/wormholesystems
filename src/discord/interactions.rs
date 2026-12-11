@@ -226,6 +226,10 @@ impl CommandOption {
             _ => None,
         }
     }
+
+    pub fn boolean(&self) -> Option<bool> {
+        self.value.as_ref()?.as_bool()
+    }
 }
 
 /// Find an option by name among a command's options.
