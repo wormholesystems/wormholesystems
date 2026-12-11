@@ -113,6 +113,10 @@ way is registered on the map under its Discord name, the same as one added on th
 page, and the alert appears there with the others: it can be renamed, edited, switched off,
 or deleted like any other.
 
+With a starting point, `proximity` also takes the [route choices](#choosing-the-route) as
+optional extras: `prefer`, `weight`, `lifetime`, `mass`, `size`, `chain` and `eve-scout`.
+Leave them out and the alert takes every hole and the fewest jumps.
+
 Alerts made from Discord get a name from what they watch, such as "Jita within 5 jumps"
 or "Kills within 5 jumps of the chain". `/wh alerts list` shows the ones you created.
 
