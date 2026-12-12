@@ -8,8 +8,9 @@
 
 <script lang="ts">
 	// A system that was taken off the map and is on it again comes back empty. What went
-	// with it is kept for a while, and this is the offer to bring it back: a line over the
-	// list, and a toast for whoever is not looking at the panel.
+	// with it is kept for a while, and this is the offer to bring it back or let it go: a
+	// line over the list, and a toast for whoever is not looking at the panel. Only the
+	// system that came back makes it; one that never left has nothing to say.
 	import { createQuery } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
 
@@ -36,7 +37,6 @@
 
 	$effect(() => {
 		if (offer === null) return;
-		if (offer.placed_at === null) return;
 		if (Date.now() - Date.parse(offer.placed_at) > JUST_PLACED_MS) return;
 		const id = `${map.rootId}:${offer.solar_system_id}:${offer.removed_at}`;
 		if (announced.has(id)) return;
@@ -58,6 +58,9 @@
 		action="Restore"
 		actionTestid="restore-removed"
 		onclick={() => map.signatures.restoreRemoved(solarSystemId)}
+		dismiss="Dismiss"
+		dismissTestid="dismiss-removed"
+		ondismiss={() => map.signatures.dismissRemoved(solarSystemId)}
 	>
 		Removed {timeAgo(offer.removed_at, clock.current)}: {removedSummary(offer)}
 	</PanelNotice>

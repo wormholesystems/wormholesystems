@@ -114,6 +114,13 @@ export class SignaturesApi {
 		);
 	}
 
+	/** Turn the offer down: what was set aside around the system is dropped for everyone. */
+	dismissRemoved(solarSystemId: number) {
+		this.host.run('dismissRemoved', () =>
+			api.dismissRemoved({ map_id: this.host.mapId, solar_system_id: solarSystemId }),
+		);
+	}
+
 	unlink(signaturePk: number) {
 		this.host.run('unlinkSignature', () =>
 			api.unlinkSignature({ map_id: this.host.mapId, signature_pk: signaturePk }),

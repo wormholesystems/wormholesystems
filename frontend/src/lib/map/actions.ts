@@ -61,6 +61,7 @@ export const MAP_ACTIONS = {
 	linkSignature: { failed: 'Could not link the signature' },
 	unlinkSignature: { failed: 'Could not unlink the signature' },
 	restoreRemoved: { failed: 'Could not restore what was removed' },
+	dismissRemoved: { failed: 'Could not dismiss what was removed' },
 
 	// --- the map's own state ---
 	watch: { failed: 'Could not add it to the watchlist' },

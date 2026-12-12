@@ -21,6 +21,7 @@
   {"command": "remove_ignored_system", "map_id": 1, "solar_system_id": 30000144},
   {"command": "remove_restored", "map_id": 1, "system_ids": [2], "connection_ids": [1], "signature_ids": [2]},
   {"command": "restore_removed", "map_id": 1, "solar_system_id": 31000001},
+  {"command": "dismiss_removed", "map_id": 1, "solar_system_id": 31000001},
   {"command": "remove_signature", "map_id": 1, "signature_pk": 1},
   {"command": "remove_signatures", "map_id": 1, "signature_pks": [1]},
   {"command": "remove_system", "map_id": 1, "map_solar_system_id": 2},

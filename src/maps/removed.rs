@@ -4,7 +4,11 @@
 //! holes into the `removed_*` tables (a trigger, see migration 0052 and
 //! [mapping.md](../../docs/database/mapping.md)). A system that is put on the map again
 //! comes back empty, and what was there is an offer: [`removed_offer`] says what a restore
-//! would bring back, and [`RestoreRemoved`] brings it.
+//! would bring back, [`RestoreRemoved`] brings it and [`DismissRemoved`] turns it down.
+//!
+//! The offer is made on the system that came back and nowhere else: one that never left
+//! says nothing about the chain that used to hang off it. And it is made for
+//! [`KEPT_HOURS`], after which a system that comes back is a new chain.
 //!
 //! A restore is asked for from one system and takes the part of the removed chain that
 //! hangs together with it: across the removed edges, through the systems that are still
@@ -24,16 +28,20 @@ use super::restore::RemoveRestored;
 use super::{Actor, Role};
 use crate::realtime::MapEvent;
 
+/// How long what a removal set aside is kept and offered: as long as the longest hole
+/// lives. Read by every query here, so the sweep only clears out what nothing sees.
+pub const KEPT_HOURS: i32 = 48;
+
 /// What restoring from a system would bring back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[ts(export)]
 pub struct RemovedOffer {
     pub solar_system_id: i64,
-    /// When the newest of it was removed.
+    /// When the system was taken off this tab.
     pub removed_at: DateTime<Utc>,
-    /// When the system was put on this tab again; `None` when it is not drawn here. What
-    /// was just put back is worth announcing, what has sat there for days is not.
-    pub placed_at: Option<DateTime<Utc>>,
+    /// When the system was put on this tab again. What was just put back is worth
+    /// announcing, what has sat there for hours is not.
+    pub placed_at: DateTime<Utc>,
     /// Systems that would be put back on this tab.
     pub systems: i64,
     pub connections: i64,
@@ -57,6 +65,7 @@ async fn reach(
                from reach r
                join removed_connections c
                  on c.map_id = $1
+                and c.removed_at > now() - make_interval(hours => $3)
                 and r.system in (c.from_solar_system_id, c.to_solar_system_id)
                where r.system = $2
                   or not exists (
@@ -67,13 +76,15 @@ async fn reach(
            select system as "system!" from reach"#,
         map_id,
         solar_system_id,
+        KEPT_HOURS,
     )
     .fetch_all(exec)
     .await
 }
 
-/// What a restore from this system would bring back, or `None` when that is nothing worth
-/// offering: no system and no signature.
+/// What a restore from this system would bring back. `None` unless the system was taken
+/// off this tab, is on it again and nobody has answered the offer since, and when a
+/// restore would bring nothing.
 pub async fn removed_offer(
     pool: &PgPool,
     actor: Actor,
@@ -82,21 +93,33 @@ pub async fn removed_offer(
 ) -> Result<Option<RemovedOffer>> {
     require_role(pool, map_id, actor.user_id, Role::Member).await?;
     let reach = reach(pool, map_id, solar_system_id).await?;
+    // The system's own node, set aside and drawn again: what says it came back. A restore,
+    // a dismissal and the undo of the removal all take the set-aside row away.
     let row = sqlx::query!(
-        r#"with nodes as (
-               select r.removed_at from removed_nodes r
+        r#"with came_back as (
+               select r.removed_at, p.created_at as placed_at
+               from removed_nodes r
+               join map_solar_systems p
+                 on p.map_id = r.map_id and p.solar_system_id = r.solar_system_id
+               where r.map_id = $1 and r.solar_system_id = $3
+                 and r.removed_at > now() - make_interval(hours => $4)
+           ), nodes as (
+               select 1 from removed_nodes r
                where r.map_id = $1 and r.solar_system_id = any($2)
+                 and r.removed_at > now() - make_interval(hours => $4)
                  and not exists (
                      select 1 from map_solar_systems p
                      where p.map_id = $1 and p.solar_system_id = r.solar_system_id
                  )
            ), edges as (
-               select r.removed_at from removed_connections r
+               select 1 from removed_connections r
                where r.map_id = $1
+                 and r.removed_at > now() - make_interval(hours => $4)
                  and r.from_solar_system_id = any($2) and r.to_solar_system_id = any($2)
            ), scans as (
-               select r.removed_at from removed_signatures r
+               select 1 from removed_signatures r
                where r.map_id = map_root($1) and r.solar_system_id = any($2)
+                 and r.removed_at > now() - make_interval(hours => $4)
                  and not exists (
                      select 1 from signatures s
                      where s.map_id = r.map_id and s.solar_system_id = r.solar_system_id
@@ -106,22 +129,25 @@ pub async fn removed_offer(
            select (select count(*) from nodes) as "systems!",
                   (select count(*) from edges) as "connections!",
                   (select count(*) from scans) as "signatures!",
-                  (select max(removed_at) from (
-                       select removed_at from nodes
-                       union all select removed_at from scans
-                   ) newest) as removed_at,
-                  (select max(p.created_at) from map_solar_systems p
-                   where p.map_id = $1 and p.solar_system_id = $3) as placed_at"#,
+                  (select max(removed_at) from came_back) as removed_at,
+                  (select max(placed_at) from came_back) as placed_at"#,
         map_id,
         &reach,
         solar_system_id,
+        KEPT_HOURS,
     )
     .fetch_one(pool)
     .await?;
-    Ok(row.removed_at.map(|removed_at| RemovedOffer {
+    let (Some(removed_at), Some(placed_at)) = (row.removed_at, row.placed_at) else {
+        return Ok(None);
+    };
+    if row.systems + row.connections + row.signatures == 0 {
+        return Ok(None);
+    }
+    Ok(Some(RemovedOffer {
         solar_system_id,
         removed_at,
-        placed_at: row.placed_at,
+        placed_at,
         systems: row.systems,
         connections: row.connections,
         signatures: row.signatures,
@@ -182,6 +208,7 @@ pub(super) async fn apply_restore_removed(tx: &mut Tx<'_>, cmd: RestoreRemoved) 
         connection_ids: connections,
         signature_ids: signatures,
         set_aside: true,
+        offered_from: Some(cmd.solar_system_id),
     });
     Ok(Effect::new(
         "systems.restored",
@@ -224,6 +251,7 @@ async fn restore_nodes(
                 greatest(r.position_y + $4, 0), r.alias, r.is_home, r.is_pinned, r.created_at
          from removed_nodes r
          where r.map_id = $1 and r.solar_system_id = any($2)
+           and r.removed_at > now() - make_interval(hours => $5)
            and not exists (
                select 1 from map_solar_systems p
                where p.map_id = $1 and p.solar_system_id = r.solar_system_id
@@ -233,6 +261,7 @@ async fn restore_nodes(
         reach,
         shift.0,
         shift.1,
+        KEPT_HOURS,
     )
     .fetch_all(&mut **tx)
     .await?)
@@ -255,6 +284,7 @@ async fn restore_connections(tx: &mut Tx<'_>, map_id: i64, reach: &[i64]) -> Res
          join map_solar_systems t
            on t.map_id = r.map_id and t.solar_system_id = r.to_solar_system_id
          where r.map_id = $1
+           and r.removed_at > now() - make_interval(hours => $3)
            and r.from_solar_system_id = any($2) and r.to_solar_system_id = any($2)
            and not exists (
                select 1 from map_connections c
@@ -266,6 +296,7 @@ async fn restore_connections(tx: &mut Tx<'_>, map_id: i64, reach: &[i64]) -> Res
          returning id",
         map_id,
         reach,
+        KEPT_HOURS,
     )
     .fetch_all(&mut **tx)
     .await?)
@@ -297,6 +328,7 @@ async fn restore_signatures(
            from removed_signatures r
            where r.map_id = map_root($1) and r.solar_system_id = any($2)
              and ($3::text[] is null or r.signature_id = any($3))
+             and r.removed_at > now() - make_interval(hours => $4)
              and not exists (
                  select 1 from signatures s
                  where s.map_id = r.map_id and s.solar_system_id = r.solar_system_id
@@ -306,6 +338,7 @@ async fn restore_signatures(
         map_id,
         solar_system_ids,
         only,
+        KEPT_HOURS,
     )
     .fetch_all(&mut **tx)
     .await?)
@@ -334,6 +367,53 @@ async fn forget(tx: &mut Tx<'_>, map_id: i64, solar_system_ids: &[i64]) -> Resul
          where map_id = map_root($1) and solar_system_id = any($2)",
         map_id,
         solar_system_ids,
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+#[ts(export)]
+pub struct DismissRemoved {
+    pub map_id: i64,
+    pub solar_system_id: i64,
+}
+
+/// Turn the offer down: what a restore from this system would have brought back is
+/// dropped, for everyone and for good.
+pub async fn dismiss_removed(pool: &PgPool, actor: Actor, cmd: DismissRemoved) -> Result<()> {
+    run(pool, actor, cmd).await
+}
+
+pub(super) async fn apply_dismiss_removed(tx: &mut Tx<'_>, cmd: DismissRemoved) -> Result<Effect> {
+    let reach = reach(&mut **tx, cmd.map_id, cmd.solar_system_id).await?;
+    forget(tx, cmd.map_id, &reach).await?;
+    Ok(Effect::new(
+        "systems.dismissed",
+        "dismissed what was removed",
+        CommandOutput::None,
+    )
+    .emit(MapEvent::SignatureChanged {
+        map_id: cmd.map_id,
+        solar_system_id: cmd.solar_system_id,
+    }))
+}
+
+/// Make the offer on this system again, after the restore asked from it was taken back:
+/// its node is set aside as it stands, so what went again comes back where it just was.
+pub(super) async fn offer_again(tx: &mut Tx<'_>, map_id: i64, solar_system_id: i64) -> Result<()> {
+    sqlx::query!(
+        "insert into removed_nodes
+             (id, map_id, solar_system_id, position_x, position_y, alias, is_home,
+              rallied_at, is_pinned, created_at)
+         select p.id, p.map_id, p.solar_system_id, p.position_x, p.position_y, p.alias,
+                p.is_home, p.rallied_at, p.is_pinned, p.created_at
+         from map_solar_systems p
+         where p.map_id = $1 and p.solar_system_id = $2
+         on conflict do nothing",
+        map_id,
+        solar_system_id,
     )
     .execute(&mut **tx)
     .await?;
@@ -419,15 +499,17 @@ pub(super) async fn revive_pasted(
     Ok(revived)
 }
 
-/// Delete what has been set aside for too long to be true: signatures by the ages the live
-/// ones expire at (a wormhole three days after it was scanned, anything else seven days
-/// after it was last seen), edges once the hole would have died, nodes after a week.
+/// Delete what has been set aside for too long to be true: anything past [`KEPT_HOURS`],
+/// and before that signatures by the ages the live ones expire at (a wormhole three days
+/// after it was scanned, anything else seven days after it was last seen) and edges once
+/// the hole would have died.
 pub async fn expire_removed(pool: &PgPool) -> Result<u64> {
     let signatures = sqlx::query!(
         r#"delete from removed_signatures
            where ("group" = 'wormhole' and created_at < now() - interval '3 days')
               or ("group" <> 'wormhole' and seen_at < now() - interval '7 days')
-              or removed_at < now() - interval '7 days'"#,
+              or removed_at < now() - make_interval(hours => $1)"#,
+        KEPT_HOURS,
     )
     .execute(pool)
     .await?
@@ -435,16 +517,19 @@ pub async fn expire_removed(pool: &PgPool) -> Result<u64> {
     let connections = sqlx::query!(
         "delete from removed_connections
          where created_at < now() - make_interval(days => $1)
-            or removed_at < now() - interval '7 days'",
+            or removed_at < now() - make_interval(hours => $2)",
         super::connection::EXPIRE_AFTER_DAYS,
+        KEPT_HOURS,
     )
     .execute(pool)
     .await?
     .rows_affected();
-    let nodes =
-        sqlx::query!("delete from removed_nodes where removed_at < now() - interval '7 days'")
-            .execute(pool)
-            .await?
-            .rows_affected();
+    let nodes = sqlx::query!(
+        "delete from removed_nodes where removed_at < now() - make_interval(hours => $1)",
+        KEPT_HOURS,
+    )
+    .execute(pool)
+    .await?
+    .rows_affected();
     Ok(signatures + connections + nodes)
 }

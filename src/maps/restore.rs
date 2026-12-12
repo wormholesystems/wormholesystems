@@ -143,6 +143,7 @@ pub(super) async fn apply_restore_systems(tx: &mut Tx<'_>, cmd: RestoreSystems) 
         system_ids: restored_systems,
         connection_ids: cmd.connections.iter().map(|c| c.id).collect(),
         signature_ids: inserted,
+        offered_from: None,
     });
     if cmd.is_connection_only() {
         let events: Vec<MapEvent> = cmd
@@ -184,6 +185,10 @@ pub struct RemoveRestored {
     /// the undo of such a restore.
     #[serde(default)]
     pub set_aside: bool,
+    /// The system a restore of what was set aside was asked from. It stays on the map,
+    /// and with this it offers again what goes.
+    #[serde(default)]
+    pub offered_from: Option<i64>,
 }
 
 pub(super) async fn apply_remove_restored(tx: &mut Tx<'_>, cmd: RemoveRestored) -> Result<Effect> {
@@ -205,6 +210,9 @@ pub(super) async fn apply_remove_restored(tx: &mut Tx<'_>, cmd: RemoveRestored) 
         placements::delete(tx, cmd.map_id, &cmd.system_ids).await?;
         connections::delete(tx, cmd.map_id, &cmd.connection_ids).await?;
         super::removed::set_aside_signatures(tx, cmd.map_id, &cmd.signature_ids).await?;
+        if let Some(solar_system_id) = cmd.offered_from {
+            super::removed::offer_again(tx, cmd.map_id, solar_system_id).await?;
+        }
     } else {
         signatures::delete(tx, cmd.map_id, &cmd.signature_ids).await?;
         connections::delete(tx, cmd.map_id, &cmd.connection_ids).await?;

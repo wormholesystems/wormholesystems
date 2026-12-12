@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from removed_signatures\n           where (\"group\" = 'wormhole' and created_at < now() - interval '3 days')\n              or (\"group\" <> 'wormhole' and seen_at < now() - interval '7 days')\n              or removed_at < now() - make_interval(hours => $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "27e0e68a80d07a187aebb3f565269a8e4bfee149b37904dca2a2b6090a4aaf62"
+}

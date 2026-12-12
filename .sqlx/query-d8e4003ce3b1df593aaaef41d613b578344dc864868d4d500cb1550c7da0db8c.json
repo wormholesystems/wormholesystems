@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with came_back as (\n               select r.removed_at, p.created_at as placed_at\n               from removed_nodes r\n               join map_solar_systems p\n                 on p.map_id = r.map_id and p.solar_system_id = r.solar_system_id\n               where r.map_id = $1 and r.solar_system_id = $3\n                 and r.removed_at > now() - make_interval(hours => $4)\n           ), nodes as (\n               select 1 from removed_nodes r\n               where r.map_id = $1 and r.solar_system_id = any($2)\n                 and r.removed_at > now() - make_interval(hours => $4)\n                 and not exists (\n                     select 1 from map_solar_systems p\n                     where p.map_id = $1 and p.solar_system_id = r.solar_system_id\n                 )\n           ), edges as (\n               select 1 from removed_connections r\n               where r.map_id = $1\n                 and r.removed_at > now() - make_interval(hours => $4)\n                 and r.from_solar_system_id = any($2) and r.to_solar_system_id = any($2)\n           ), scans as (\n               select 1 from removed_signatures r\n               where r.map_id = map_root($1) and r.solar_system_id = any($2)\n                 and r.removed_at > now() - make_interval(hours => $4)\n                 and not exists (\n                     select 1 from signatures s\n                     where s.map_id = r.map_id and s.solar_system_id = r.solar_system_id\n                       and s.signature_id = r.signature_id\n                 )\n           )\n           select (select count(*) from nodes) as \"systems!\",\n                  (select count(*) from edges) as \"connections!\",\n                  (select count(*) from scans) as \"signatures!\",\n                  (select max(removed_at) from came_back) as removed_at,\n                  (select max(placed_at) from came_back) as placed_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "systems!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "connections!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "signatures!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "removed_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "placed_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array",
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "d8e4003ce3b1df593aaaef41d613b578344dc864868d4d500cb1550c7da0db8c"
+}

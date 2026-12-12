@@ -297,16 +297,21 @@ plus `removed_at`; a set-aside edge also keeps `removal_id` (the transaction's i
   signatures stay while another tab still draws the hole.
 - Ghosts are not set aside: they are raised again from the signature that implies them.
 - A system put back comes back **empty**. `maps::removed::removed_offer` says what a
-  restore from it would bring back, and the `RestoreRemoved` command brings it: every
+  restore from it would bring back. Its own `removed_nodes` row is what marks it as
+  having come back, so the offer is made on that system only, until a restore, a
+  dismissal (`DismissRemoved`, which drops the rows) or the cutoff ends it. The
+  `RestoreRemoved` command brings it: every
   system reachable from it through set-aside edges, at its old position shifted onto the
   entered system's node, the edges between them, and their signatures. What is on the map
   again is passed over (no second node, no second edge for a hole, no second signature
-  with the same id). Undo takes it away and sets it aside again.
+  with the same id). Undo takes it away and sets it aside again, with the node of the
+  system asked from, so the offer is back.
 - A paste brings back the set-aside signatures whose ids it names, with their type, name
   and hole.
 - Undoing the removal itself restores from the undo snapshot and drops the set-aside
   rows.
-- The expiry loop deletes what has been set aside for more than 7 days, and with it the
+- What was set aside more than 48 hours ago (`removed::KEPT_HOURS`, the longest a hole
+  lives) is neither offered nor restored. The expiry loop deletes it, and with it the
   holes nothing else points at.
 
 ---

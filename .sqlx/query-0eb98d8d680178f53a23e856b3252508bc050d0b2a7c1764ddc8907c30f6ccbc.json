@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into removed_nodes\n             (id, map_id, solar_system_id, position_x, position_y, alias, is_home,\n              rallied_at, is_pinned, created_at)\n         select p.id, p.map_id, p.solar_system_id, p.position_x, p.position_y, p.alias,\n                p.is_home, p.rallied_at, p.is_pinned, p.created_at\n         from map_solar_systems p\n         where p.map_id = $1 and p.solar_system_id = $2\n         on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0eb98d8d680178f53a23e856b3252508bc050d0b2a7c1764ddc8907c30f6ccbc"
+}
