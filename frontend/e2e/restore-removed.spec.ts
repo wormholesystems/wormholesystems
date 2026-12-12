@@ -40,6 +40,43 @@ test('a system put back on the map offers what was removed with it', async ({ pa
 	await expect(offer).toHaveCount(0);
 });
 
+test('only the system that came back offers, and the offer can be dismissed', async ({
+	page,
+	api,
+}) => {
+	const mapId = await createMap(api, 'E2E Restore Dismiss');
+	const hole = await addSystem(api, mapId, J122515, { x: 200, y: 200 });
+	const jita = await addSystem(api, mapId, JITA, { x: 500, y: 200 });
+	await connect(api, mapId, hole, jita);
+	const added = await api.post(`/api/maps/${mapId}/signatures/add`, {
+		data: { map_id: mapId, solar_system_id: JITA, signature_id: 'ABC-123', group: 'data' },
+	});
+	expect(added.ok()).toBe(true);
+	const removed = await api.post(`/api/maps/${mapId}/systems/remove`, {
+		data: { map_id: mapId, map_solar_system_ids: [jita] },
+	});
+	expect(removed.ok()).toBe(true);
+	await addSystem(api, mapId, JITA, { x: 500, y: 400 });
+
+	// The hole never left: it says nothing about what used to hang off it.
+	await gotoApp(page, `/maps/${mapId}?system=${J122515}`);
+	await expect(page.getByTestId('signatures-card')).toBeVisible();
+	await expect(page.getByTestId('removed-offer')).toHaveCount(0);
+
+	await gotoApp(page, `/maps/${mapId}?system=${JITA}`);
+	const offer = page.getByTestId('removed-offer');
+	await expect(offer).toBeVisible();
+	await offer.getByTestId('dismiss-removed').click();
+	await expect(offer).toHaveCount(0);
+	await expect(page.getByTestId('sig-row')).toHaveCount(0);
+	await expect(page.getByTestId('edge-hit')).toHaveCount(0);
+
+	// Gone for good, not hidden.
+	await page.reload();
+	await expect(page.getByTestId('signatures-card')).toBeVisible();
+	await expect(page.getByTestId('removed-offer')).toHaveCount(0);
+});
+
 test('following a pilot into a system that is not on the map shows its signatures', async ({
 	browser,
 	api,

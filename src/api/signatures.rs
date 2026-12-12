@@ -12,7 +12,7 @@ use super::extract::{ShareQuery, acting_on, read_map_as, require_actor};
 use super::{ApiError, ApiResult};
 use crate::app::AppState;
 use crate::maps::Signature;
-use crate::maps::removed::{RemovedOffer, RestoreRemoved};
+use crate::maps::removed::{DismissRemoved, RemovedOffer, RestoreRemoved};
 use crate::maps::signatures::{
     AddSignature, LinkSignature, PasteSignatures, RemoveSignature, RemoveSignatures,
     UnlinkSignature, UpdateSignature,
@@ -74,6 +74,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(remove_signatures_bulk))
         .routes(routes!(removed_offer))
         .routes(routes!(restore_removed))
+        .routes(routes!(dismiss_removed))
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
@@ -83,8 +84,8 @@ pub struct RemovedQuery {
 }
 
 /// `GET /api/maps/{id}/removed`, what restoring from a system would bring back: the
-/// systems, connections and signatures a removal set aside around it. `null` when there
-/// is nothing to offer.
+/// systems, connections and signatures a removal set aside around it. `null` unless the
+/// system was itself removed and is on the map again, and when there is nothing to offer.
 #[utoipa::path(
     get,
     path = "/api/maps/{id}/removed",
@@ -127,6 +128,27 @@ pub async fn restore_removed(
     let actor = acting_on(&state.db, &creds, map_id, cmd.map_id).await?;
     let count = crate::maps::removed::restore_removed(&state.db, actor, cmd).await?;
     Ok(Json(count))
+}
+
+/// `POST /api/maps/{id}/removed/dismiss`, turn down the offer made on a system: what was
+/// set aside around it is dropped.
+#[utoipa::path(
+    post,
+    path = "/api/maps/{id}/removed/dismiss",
+    tag = "signatures",
+    params(("id" = i64, Path, description = "The map")),
+    request_body = DismissRemoved,
+    responses((status = 200, body = (), description = "OK"), super::MapWriteErrors),
+)]
+pub async fn dismiss_removed(
+    State(state): State<AppState>,
+    creds: Credentials,
+    Path(map_id): Path<i64>,
+    Json(cmd): Json<DismissRemoved>,
+) -> ApiResult<()> {
+    let actor = acting_on(&state.db, &creds, map_id, cmd.map_id).await?;
+    crate::maps::removed::dismiss_removed(&state.db, actor, cmd).await?;
+    Ok(Json(()))
 }
 
 /// `GET /api/maps/{id}/signatures`, all signatures on the map.

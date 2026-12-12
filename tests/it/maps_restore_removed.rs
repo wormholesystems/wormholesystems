@@ -12,7 +12,7 @@ use wormholesystems::maps::connection::{
 use wormholesystems::maps::history::{MapIdBody, redo, undo};
 use wormholesystems::maps::map::{GetMap, get_map};
 use wormholesystems::maps::removed::{
-    RestoreRemoved, expire_removed, removed_offer, restore_removed,
+    DismissRemoved, RestoreRemoved, dismiss_removed, expire_removed, removed_offer, restore_removed,
 };
 use wormholesystems::maps::signatures::{
     LinkSignature, PasteSignatures, PastedSignature, RemoveSignature, Signature, link_signature,
@@ -136,14 +136,16 @@ async fn a_removed_chain_comes_back_whole_when_asked() {
     assert_eq!(v.systems.len(), 1);
     assert!(v.connections.is_empty());
     assert!(signatures(&pool, w.owner, w.map_id).await.is_empty());
-    // Asked from a system that is itself off the map, the offer is both of them.
-    assert_eq!(
-        removed_offer(&pool, w.owner, w.map_id, SYS_C)
-            .await
-            .unwrap()
-            .map(|o| o.systems),
-        Some(2),
-    );
+    // Nothing is offered while nothing has come back: not on the system that stayed,
+    // and not on one that is off the map.
+    for system in [SYS_A, SYS_C] {
+        assert_eq!(
+            removed_offer(&pool, w.owner, w.map_id, system)
+                .await
+                .unwrap(),
+            None
+        );
+    }
 
     // Rolled back into B: it is on the map again somewhere else, and empty.
     let again = common::map::place_at(&pool, w.owner, w.map_id, SYS_B, 1000.0).await;
@@ -156,6 +158,13 @@ async fn a_removed_chain_comes_back_whole_when_asked() {
     assert_eq!(
         (offer.systems, offer.connections, offer.signatures),
         (1, 2, 6)
+    );
+    // The offer is B's. A, which the restore would reach, still says nothing.
+    assert_eq!(
+        removed_offer(&pool, w.owner, w.map_id, SYS_A)
+            .await
+            .unwrap(),
+        None
     );
 
     let restored = restore_removed(
@@ -209,6 +218,105 @@ async fn a_removed_chain_comes_back_whole_when_asked() {
         .unwrap()
         .expect("an offer again");
     assert_eq!((offer.systems, offer.signatures), (1, 6));
+
+    // Restored a second time, C lands where it just was, not shifted once more.
+    restore_removed(
+        &pool,
+        w.owner,
+        RestoreRemoved {
+            map_id: w.map_id,
+            solar_system_id: SYS_B,
+        },
+    )
+    .await
+    .unwrap();
+    let v = view(&pool, w.owner, w.map_id).await;
+    assert_eq!(node(&v, SYS_C).map(|n| n.1), Some(1400.0));
+}
+
+#[tokio::test]
+async fn a_dismissed_offer_is_gone_for_good() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    let (_, b, c) = chain(&pool, w.owner, w.map_id).await;
+    remove(&pool, w.owner, w.map_id, &[b, c]).await;
+    place(&pool, w.owner, w.map_id, SYS_B).await;
+    assert!(
+        removed_offer(&pool, w.owner, w.map_id, SYS_B)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    dismiss_removed(
+        &pool,
+        w.owner,
+        DismissRemoved {
+            map_id: w.map_id,
+            solar_system_id: SYS_B,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        removed_offer(&pool, w.owner, w.map_id, SYS_B)
+            .await
+            .unwrap(),
+        None
+    );
+    let left: i64 = sqlx::query_scalar(
+        "select (select count(*) from removed_nodes) + (select count(*) from removed_connections)
+              + (select count(*) from removed_signatures)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+    // C, put back later, is a system like any other.
+    place(&pool, w.owner, w.map_id, SYS_C).await;
+    assert_eq!(
+        removed_offer(&pool, w.owner, w.map_id, SYS_C)
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_chain_removed_too_long_ago_is_not_offered_or_restored() {
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    let (_, b, c) = chain(&pool, w.owner, w.map_id).await;
+    remove(&pool, w.owner, w.map_id, &[b, c]).await;
+    place(&pool, w.owner, w.map_id, SYS_B).await;
+    for sql in [
+        "update removed_nodes set removed_at = now() - interval '49 hours'",
+        "update removed_connections set removed_at = now() - interval '49 hours'",
+        "update removed_signatures set removed_at = now() - interval '49 hours'",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+
+    // Before any sweep has run.
+    assert_eq!(
+        removed_offer(&pool, w.owner, w.map_id, SYS_B)
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(matches!(
+        restore_removed(
+            &pool,
+            w.owner,
+            RestoreRemoved {
+                map_id: w.map_id,
+                solar_system_id: SYS_B,
+            },
+        )
+        .await,
+        Err(MapError::Conflict(_)),
+    ));
 }
 
 #[tokio::test]
@@ -423,9 +531,9 @@ async fn what_was_set_aside_too_long_ago_is_swept() {
 
     assert_eq!(expire_removed(&pool).await.unwrap(), 0);
     for sql in [
-        "update removed_nodes set removed_at = now() - interval '8 days'",
-        "update removed_connections set removed_at = now() - interval '8 days'",
-        "update removed_signatures set removed_at = now() - interval '8 days'",
+        "update removed_nodes set removed_at = now() - interval '49 hours'",
+        "update removed_connections set removed_at = now() - interval '49 hours'",
+        "update removed_signatures set removed_at = now() - interval '49 hours'",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
@@ -463,9 +571,10 @@ async fn a_system_another_tab_still_draws_keeps_its_signatures() {
     let there = node(&view(&pool, w.owner, other).await, SYS_A).unwrap().0;
     remove(&pool, w.owner, other, &[there]).await;
     assert!(signatures(&pool, w.owner, other).await.is_empty());
+    place(&pool, w.owner, other, SYS_A).await;
     let offer = removed_offer(&pool, w.owner, other, SYS_A)
         .await
         .unwrap()
         .expect("an offer");
-    assert_eq!((offer.systems, offer.signatures), (1, 1));
+    assert_eq!((offer.systems, offer.signatures), (0, 1));
 }

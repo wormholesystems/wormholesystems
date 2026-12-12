@@ -3,6 +3,7 @@
 import type { AddConnection } from './types/AddConnection';
 import type { AliasSuggestion } from './types/AliasSuggestion';
 import type { BookmarkName } from './types/BookmarkName';
+import type { DismissRemoved } from './types/DismissRemoved';
 import type { NamingPreview } from './types/NamingPreview';
 import type { EndBookmark } from './types/EndBookmark';
 import type { NameBookmark } from './types/NameBookmark';
@@ -472,6 +473,8 @@ export function createApi(
 			),
 		restoreRemoved: (cmd: RestoreRemoved) =>
 			post<number>(`/api/maps/${cmd.map_id}/removed/restore`, cmd),
+		dismissRemoved: (cmd: DismissRemoved) =>
+			post<null>(`/api/maps/${cmd.map_id}/removed/dismiss`, cmd),
 		pasteSignatures: (cmd: PasteSignatures) =>
 			post<null>(`/api/maps/${cmd.map_id}/signatures/paste`, cmd),
 		linkSignature: (cmd: LinkSignature) =>

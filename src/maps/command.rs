@@ -23,7 +23,7 @@ use super::ignored::{AddIgnoredSystem, ClearIgnoredSystems, RemoveIgnoredSystem}
 use super::jumps::{
     AddConnectionJump, RemoveConnectionJump, RestoreConnectionJump, UpdateConnectionJump,
 };
-use super::removed::RestoreRemoved;
+use super::removed::{DismissRemoved, RestoreRemoved};
 use super::restore::{RemoveRestored, RestoreSystems};
 use super::signatures::{
     AddSignature, LinkSignature, PasteSignatures, RemoveSignature, RemoveSignatures,
@@ -144,6 +144,7 @@ map_commands! {
     RestoreSystems => restore::apply_restore_systems,
     RemoveRestored => restore::apply_remove_restored,
     RestoreRemoved(u64) => removed::apply_restore_removed,
+    DismissRemoved => removed::apply_dismiss_removed,
     Sequence => apply_sequence with actor,
     ClearMap(u64) => solar_system::apply_clear_map,
     MoveSystem => solar_system::apply_move_system,

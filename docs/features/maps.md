@@ -291,19 +291,28 @@ What goes with a removed **system** is also set aside in the database (see
 [what a removal sets aside](../database/mapping.md#what-a-removal-sets-aside)), for the
 restore below. A signature or connection removed on its own is not.
 
-### `removed_offer(actor, map_id, solar_system_id) -> Option<RemovedOffer>` / `restore_removed(actor, map_id, solar_system_id) -> count`
+### `removed_offer(actor, map_id, solar_system_id) -> Option<RemovedOffer>` / `restore_removed(actor, map_id, solar_system_id) -> count` / `dismiss_removed(actor, map_id, solar_system_id)`
 
 A system that is put back on the map comes back empty. The offer says what was set aside
-around it: when, and how many systems, connections and signatures a restore would add.
-`None` when there is nothing.
+around it: when it was removed, and how many systems, connections and signatures a
+restore would add.
+
+The offer is made only on the system that came back: one that was taken off this tab and
+is on it again, with nothing decided since. A system that never left offers nothing, even
+when a chain was removed next to it. `None` also when a restore would bring nothing, and
+once the removal is more than `removed::KEPT_HOURS` (48) old. The same cutoff holds for
+the restore itself, whatever the sweep has got to.
 
 - **Auth:** `Member`.
 - **Effect of the restore:** every system reachable from the given one through set-aside
   connections is placed again, at its old position shifted onto the given system's node,
   with the connections between them and their signatures. What is on the map again is
   passed over. Nothing to restore → `Conflict`.
-- **Undo:** takes back what came and sets it aside again.
-- **Routes:** `GET /api/maps/{id}/removed?solar_system_id=`, `POST /api/maps/{id}/removed/restore`.
+- **Undo:** takes back what came and sets it aside again, and the system offers it again.
+- **Effect of the dismissal:** what a restore would have reached is dropped, for everyone.
+  No undo.
+- **Routes:** `GET /api/maps/{id}/removed?solar_system_id=`, `POST /api/maps/{id}/removed/restore`,
+  `POST /api/maps/{id}/removed/dismiss`.
 
 ### `remove_system(actor, map_id, map_solar_system_id)`
 

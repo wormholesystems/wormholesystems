@@ -5,14 +5,14 @@
  */
 export type RemovedOffer = { solar_system_id: number, 
 /**
- * When the newest of it was removed.
+ * When the system was taken off this tab.
  */
 removed_at: string, 
 /**
- * When the system was put on this tab again; `None` when it is not drawn here. What
- * was just put back is worth announcing, what has sat there for days is not.
+ * When the system was put on this tab again. What was just put back is worth
+ * announcing, what has sat there for hours is not.
  */
-placed_at: string | null, 
+placed_at: string, 
 /**
  * Systems that would be put back on this tab.
  */
