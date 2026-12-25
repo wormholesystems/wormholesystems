@@ -75,6 +75,7 @@ mod stations_search;
 mod structure_intel;
 mod structure_watch;
 mod threat;
+mod wormhole_sizes;
 
 /// A file here that `main.rs` does not declare is never compiled, so its tests would
 /// quietly not run.

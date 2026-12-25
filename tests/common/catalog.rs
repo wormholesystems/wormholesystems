@@ -5,7 +5,8 @@ use sqlx::PgPool;
 
 /// The unidentified far side of a hole. It carries no jump mass of its own.
 pub(crate) const K162: i64 = 500;
-/// A hole into C3 that admits 300,000,000 kg per jump, so a medium.
+/// A hole into C3 that admits a medium hole's 62,000,000 kg per jump here. The game's C247
+/// takes battleships; these tests only need a size an identified type can lock.
 pub(crate) const C247: i64 = 510;
 /// The far side of a hole into a C1, C2 or C3: all the game says from outside.
 pub(crate) const K162_C1_TO_3: i64 = 580;
@@ -27,7 +28,7 @@ pub(crate) async fn seed_catalog(pool: &PgPool) {
         "insert into types (id, group_id, name)
          values (30831, 988, 'Wormhole K162'), (30832, 988, 'Wormhole C247')",
         "insert into wormhole_types (code, type_id, max_mass_per_jump)
-         values ('K162', 30831, null), ('C247', 30832, 300000000)",
+         values ('K162', 30831, null), ('C247', 30832, 62000000)",
         "insert into signature_types (id, signature, name, signature_category_id, target_class)
          values (500, 'K162', 'K162 - Unknown', 1, null),
                 (510, 'C247', 'C247 - C3', 1, 3),
