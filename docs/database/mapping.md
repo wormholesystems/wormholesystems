@@ -280,8 +280,8 @@ database (`migrations/0051_wormholes.sql`), so no write path can get it wrong:
 - **Locked by type.** An identified wormhole type dictates `size`. When a signature of a
   hole that has an edge carries a catalog type with a maximum jump mass
   (`wormhole_types.max_mass_per_jump`; K162 carries none), the hole's `size` is the size
-  that mass admits: `<= 5,000,000 kg` `small`, `<= 300,000,000` `medium`,
-  `<= 1,000,000,000` `large`, else `xl` (the same thresholds as `sizeForJumpMass`
+  that mass admits: `<= 5,000,000 kg` `small`, `<= 62,000,000` `medium`,
+  `<= 375,000,000` `large`, else `xl` (the same thresholds as `sizeForJumpMass`
   client-side). The lock wins over any edit (`wormholes_before_update`). Should two
   signatures identify the hole with different masses, the most restrictive wins. Once
   nothing identifies it any more, the lock lifts and the hole keeps the size it has.
