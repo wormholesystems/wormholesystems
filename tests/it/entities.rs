@@ -16,8 +16,10 @@ use wormholesystems::esi::EsiClient;
 
 const LIVE_CORP: i64 = 98000001;
 const DEAD_CORP: i64 = 98000002;
+/// An NPC corporation, whose faction ESI leaves out.
+const CONCORD: i64 = 1000125;
 
-/// A stand-in ESI: one corporation exists, every other id is a 404, and every request is
+/// A stand-in ESI: [`LIVE_CORP`] and [`CONCORD`] exist, every other id is a 404, and every request is
 /// counted so a test can say how often the resolver came asking.
 async fn stub_esi() -> (EsiClient, Arc<AtomicUsize>) {
     let hits = Arc::new(AtomicUsize::new(0));
@@ -45,7 +47,7 @@ async fn corporation(
     Path(id): Path<i64>,
 ) -> (StatusCode, String) {
     hits.fetch_add(1, Ordering::SeqCst);
-    if id == LIVE_CORP {
+    if id == LIVE_CORP || id == CONCORD {
         (
             StatusCode::OK,
             r#"{"name":"Live Corp","ticker":"LIVE","member_count":1,"ceo_id":1,"creator_id":1,"tax_rate":0.1}"#.into(),
@@ -140,4 +142,38 @@ async fn other_failures_are_not_mistaken_for_a_missing_entity() {
 
     ensure(&pool, &esi, EntityKind::Corporation, &[DEAD_CORP]).await;
     assert!(!noted(&pool, "corporation", DEAD_CORP).await);
+}
+
+/// ESI names no faction for either. A player corporation has left its militia; an NPC one
+/// still belongs where the SDE put it, which the nearest-station searches go by.
+#[tokio::test]
+async fn a_refresh_keeps_an_npc_corporations_faction_and_clears_a_player_ones() {
+    const ASSEMBLY: i64 = 500006;
+    let (pool, _db) = common::db::fresh().await;
+    let (esi, _) = stub_esi().await;
+    sqlx::query("insert into factions (id, name) values ($1, 'CONCORD Assembly')")
+        .bind(ASSEMBLY)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into corporations (id, name, ticker, faction_id, updated_at)
+         select id, 'Old', 'OLD', $2, now() - interval '8 days' from unnest($1::bigint[]) id",
+    )
+    .bind(vec![CONCORD, LIVE_CORP])
+    .bind(ASSEMBLY)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let outcome = ensure(&pool, &esi, EntityKind::Corporation, &[CONCORD, LIVE_CORP]).await;
+    assert_eq!(outcome.named, 2, "both were refreshed");
+
+    let factions: Vec<(i64, Option<i64>)> =
+        sqlx::query_as("select id, faction_id from corporations where id = any($1) order by id")
+            .bind(vec![CONCORD, LIVE_CORP])
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(factions, [(CONCORD, Some(ASSEMBLY)), (LIVE_CORP, None)]);
 }

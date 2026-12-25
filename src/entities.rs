@@ -368,13 +368,20 @@ async fn fetch_corporation(pool: &PgPool, esi: &EsiClient, id: i64) -> Fetched {
         Ok(corporation) => corporation,
         Err(err) => return Fetched::from_error(pool, EntityKind::Corporation, id, &err).await,
     };
+    // For a player corporation the faction is who it is enlisted with, and none means it left.
+    // ESI names none for an NPC corporation either, though it has one: the seed's stays.
     let written = sqlx::query!(
         "insert into corporations (id, name, ticker, alliance_id, faction_id)
          values ($1, $2, $3, (select id from alliances where id = $4),
                  (select id from factions where id = $5))
          on conflict (id) do update set
              name = excluded.name, ticker = excluded.ticker,
-             alliance_id = excluded.alliance_id, faction_id = excluded.faction_id,
+             alliance_id = excluded.alliance_id,
+             faction_id = case
+                 when corporations.id between 1000000 and 1999999
+                     then coalesce(excluded.faction_id, corporations.faction_id)
+                 else excluded.faction_id
+             end,
              updated_at = now()",
         id,
         corporation.name,

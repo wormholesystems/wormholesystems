@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into corporations (id, name, ticker, alliance_id, faction_id)\n         values ($1, $2, $3, (select id from alliances where id = $4),\n                 (select id from factions where id = $5))\n         on conflict (id) do update set\n             name = excluded.name, ticker = excluded.ticker,\n             alliance_id = excluded.alliance_id,\n             faction_id = case\n                 when corporations.id between 1000000 and 1999999\n                     then coalesce(excluded.faction_id, corporations.faction_id)\n                 else excluded.faction_id\n             end,\n             updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2b17bb253a41e2517bb79cf1eb58a1de810cdc5dcdde76128cc9af20e1285e7e"
+}
