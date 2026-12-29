@@ -44,6 +44,9 @@ jobs:
           # Everything bundled, which is compose's default file and nothing else.
           - name: bundled
             files: ""
+          # For pasting into Portainer and the like.
+          - name: single file
+            files: compose.single-file.yml
           # What wsctl 0.5 wrote, still in use until `wsctl update` moves it.
           - name: legacy standalone
             files: compose.standalone.yml
@@ -72,6 +75,9 @@ jobs:
       COMPOSE_PROFILES: backup
       WS_DATABASE_URL: postgres://wormholesystems:secret@postgres:5432/wormholesystems
       WS_DATABASE_NETWORK: databases
+      # Only the single file insists on these.
+      WS_PUBLIC_URL: https://map.example.com
+      POSTGRES_PASSWORD: secret
     steps:
       - uses: actions/checkout@v5
       # The services read .env, so there has to be one.
@@ -100,6 +106,17 @@ jobs:
           done
           # What the router overlays set.
           adapt -e WS_DOMAIN=:80 -e WS_TLS=off -e WS_TRUSTED_PROXIES=private_ranges
+      # The single file has a Caddyfile of its own inside.
+      - name: caddy adapt, single file
+        env:
+          WS_PUBLIC_URL: https://map.example.com
+          POSTGRES_PASSWORD: secret
+        run: |
+          cp .env.example .env
+          for domain in "" map.example.com; do
+            WS_DOMAIN=$domain docker compose -f compose.single-file.yml run --rm --no-deps -T caddy \
+              sh -c 'printf "%s" "$CADDYFILE" > /tmp/c && caddy adapt --config /tmp/c --adapter caddyfile' > /dev/null
+          done
 
   changes:
     runs-on: ubuntu-latest
