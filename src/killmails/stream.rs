@@ -187,7 +187,9 @@ impl Default for Timing {
             // that. Other apps on the same address (a killfeed, say) catch up after an
             // outage at the same moment we do, so this leaves them most of the budget.
             pace: Duration::from_millis(250),
-            head_check: Duration::from_secs(60),
+            // zKillboard blocks an address that asks more often than once every few minutes.
+            // The head only moves every 51 kills anyway.
+            head_check: Duration::from_mins(10),
             // The kill was asked for before it existed, while idling at the head, so a
             // cache in front of the bucket may answer that 404 again for a little while
             // after the file arrived. Five tries before it counts as gone.
