@@ -63,7 +63,8 @@ you just flew and name the system you are in.
   name takes the search scope; without it, type the whole name.
 - Alt+F, or `fittings` (`fit` or just `f` will do), shows what was fitted to the ships the page lists, the newest losses
   first: Tab and Shift+Tab go through them, Enter opens that kill on zKillboard, Esc goes
-  back to the search. The kills come from zKillboard and the names from EVE, straight
+  back to the search. The kills come from our mirror of zKillboard (api.killmail.space),
+  or from zKillboard when that cannot answer, and the names from EVE, straight
   from the app.
 - Ctrl+Alt+T goes straight for the fittings: type a pilot, Enter, a ship, Enter, and the ones
   that pilot lost in it are shown. Enter without a ship shows those of all their ships.
