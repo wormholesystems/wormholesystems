@@ -27,6 +27,7 @@ use gpui_kit::{
 };
 
 use crate::api::{Client, PilotHit};
+use crate::glimpse::Seen;
 use crate::home::{Leg, Shortcut, WayHome, Ways};
 use crate::killboard::{Board, Command, Only, PREFIX, Page, Part, Typed};
 use crate::opening::{Opens, bare};
@@ -193,7 +194,10 @@ impl DestinationDialog {
             start,
             done,
         } = opening;
-        let board = (start == Start::Zkill).then(Board::default);
+        let board = (start != Start::Places).then(|| Board {
+            for_fits: start == Start::Fits,
+            ..Board::default()
+        });
         let placeholder = board.as_ref().map_or(PLACEHOLDER, Board::placeholder);
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         input.update(cx, |input, cx| input.focus(window, cx));
@@ -242,6 +246,9 @@ impl DestinationDialog {
         }
         if let Some(map_id) = map_id {
             dialog.read_pilots(map_id, window, cx);
+        }
+        if let Start::Seen(seen) = start {
+            dialog.start_from(*seen, window, cx);
         }
         dialog
     }
@@ -610,12 +617,16 @@ impl Render for DestinationDialog {
 }
 
 /// What the dialog searches when it opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Start {
     /// Somewhere to fly to.
     Places,
     /// zKillboard, as `/zkill` would have it.
     Zkill,
+    /// zKillboard, for the fittings of a pilot's ship.
+    Fits,
+    /// zKillboard, with what was read off the screen.
+    Seen(Box<Seen>),
 }
 
 /// What the dialog is opened with.

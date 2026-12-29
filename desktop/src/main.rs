@@ -4,6 +4,7 @@
 mod alias;
 mod api;
 mod app;
+mod capture;
 mod chatlog;
 mod classes;
 mod config;
@@ -11,6 +12,7 @@ mod destination;
 mod fits;
 mod focus;
 mod fresh;
+mod glimpse;
 mod guide;
 mod home;
 mod hotkeys;
@@ -20,6 +22,7 @@ mod killboard;
 #[cfg(not(target_os = "linux"))]
 mod native;
 mod near;
+mod ocr;
 mod opening;
 mod overlay;
 mod plan;
@@ -57,6 +60,13 @@ pub(crate) fn log(line: std::fmt::Arguments<'_>) {
 
 /// What outlives the main window: the app itself, which keeps running in the tray with its
 /// overlay and keys, and the window when one is open.
+/// Who is calling, for the server, EVE and zKillboard: they ask for a way to find out more.
+pub(crate) const USER_AGENT: &str = concat!(
+    "wormholesystems-desktop/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/wormholesystems/wormholesystems)"
+);
+
 struct Shell {
     app: Option<Entity<app::DesktopApp>>,
     window: Option<AnyWindowHandle>,

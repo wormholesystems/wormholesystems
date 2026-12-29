@@ -23,6 +23,8 @@ pub(crate) enum Action {
     SetAlias,
     Destination,
     Zkill,
+    Fits,
+    ReadPilot,
     CopyBookmark,
     MassReduced,
     MassCritical,
@@ -32,13 +34,15 @@ pub(crate) enum Action {
 }
 
 impl Action {
-    pub(crate) const ALL: [Action; 12] = [
+    pub(crate) const ALL: [Action; 14] = [
         Action::PasteScan,
         Action::DeleteMissing,
         Action::ToggleOverlay,
         Action::SetAlias,
         Action::Destination,
         Action::Zkill,
+        Action::Fits,
+        Action::ReadPilot,
         Action::CopyBookmark,
         Action::MassReduced,
         Action::MassCritical,
@@ -56,6 +60,8 @@ impl Action {
             Action::SetAlias => "set_alias",
             Action::Destination => "destination",
             Action::Zkill => "zkill",
+            Action::Fits => "fits",
+            Action::ReadPilot => "read_pilot",
             Action::CopyBookmark => "copy_bookmark",
             Action::MassReduced => "mass_reduced",
             Action::MassCritical => "mass_critical",
@@ -77,6 +83,8 @@ impl Action {
             Action::SetAlias => "Name the system you are in",
             Action::Destination => "Search for a destination",
             Action::Zkill => "Look something up on zKillboard",
+            Action::Fits => "Search for a pilot's fittings",
+            Action::ReadPilot => "Look up a pilot on the screen",
             Action::CopyBookmark => "Copy the bookmark again",
             Action::MassReduced => "Mass reduced",
             Action::MassCritical => "Mass critical",
@@ -103,6 +111,8 @@ impl Action {
             | Action::SetAlias
             | Action::Destination
             | Action::Zkill
+            | Action::Fits
+            | Action::ReadPilot
             | Action::CopyBookmark => None,
             Action::MassReduced => Some(mass(MassStatus::Reduced)),
             Action::MassCritical => Some(mass(MassStatus::Critical)),
@@ -121,6 +131,8 @@ impl Action {
             (Action::SetAlias, "control+alt+KeyA"),
             (Action::Destination, "control+alt+KeyF"),
             (Action::Zkill, "control+alt+KeyZ"),
+            (Action::Fits, "control+alt+KeyT"),
+            (Action::ReadPilot, "control+alt+KeyS"),
             (Action::CopyBookmark, "control+alt+KeyB"),
             (Action::MassReduced, "control+alt+KeyR"),
             (Action::MassCritical, "control+alt+KeyC"),

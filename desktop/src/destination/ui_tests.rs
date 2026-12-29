@@ -376,3 +376,96 @@ fn the_keys_under_zkillboard_fit_the_line(cx: &mut TestAppContext) {
     at.press("enter");
     footer_fits(&mut at, "Take back");
 }
+
+#[gpui_kit::test]
+fn a_pilot_read_off_the_screen_is_a_pill_to_type_on_from(cx: &mut TestAppContext) {
+    let server = Server::start();
+    let pilot = Page::from(crate::api::Subject {
+        kind: crate::api::SubjectKind::Character,
+        id: 1,
+        name: "Anna Bell".into(),
+        ticker: None,
+        member_of: None,
+    });
+    let seen = Seen {
+        pilot: Some(pilot),
+        ship: None,
+        text: "Anna Bell".into(),
+        ..Seen::default()
+    };
+    let mut at = open(Start::Seen(Box::new(seen)), &server, cx);
+    assert_eq!(at.pills(), ["Anna Bell"]);
+    assert_eq!(at.typed(), "");
+}
+
+#[gpui_kit::test]
+fn a_name_nobody_has_is_typed_in_to_be_put_right(cx: &mut TestAppContext) {
+    let server = Server::start();
+    let seen = Seen {
+        text: "Anna Bel1".into(),
+        ..Seen::default()
+    };
+    let mut at = open(Start::Seen(Box::new(seen)), &server, cx);
+    assert_eq!(at.pills(), Vec::<String>::new());
+    assert_eq!(at.typed(), "Anna Bel1");
+}
+
+/// A server that knows a pilot and a ship, and finds each by any name.
+fn anna_in_a_loki() -> Server {
+    let server = Server::start();
+    server
+        .serve("/api/ships/search", json!([ship(29990, "Loki")]))
+        .serve(
+            "/api/access-subjects/search",
+            json!([pilot(1, "Anna Bell")]),
+        )
+        .serve("/api/systems/search", json!([]))
+        .serve("/api/stations/search", json!([]));
+    server
+}
+
+fn looks_through_fits(at: &mut Opened<'_>) -> bool {
+    at.dialog
+        .read_with(at.cx, |dialog, _| dialog.preview.is_some())
+}
+
+#[gpui_kit::test]
+fn a_pilot_and_a_ship_are_all_it_takes_for_the_fittings(cx: &mut TestAppContext) {
+    let server = anna_in_a_loki();
+    let mut at = open(Start::Fits, &server, cx);
+    at.type_in("anna bell");
+    at.wait_for_server();
+    at.press("enter");
+    assert_eq!(at.pills(), ["Anna Bell"]);
+    assert!(!looks_through_fits(&mut at), "the ship is still to come");
+
+    at.type_in("loki");
+    at.wait_for_server();
+    at.press("enter");
+    assert_eq!(at.pills(), ["Anna Bell", "Loki"]);
+    assert!(looks_through_fits(&mut at));
+}
+
+#[gpui_kit::test]
+fn without_a_ship_enter_shows_the_fittings_of_all_of_them(cx: &mut TestAppContext) {
+    let server = anna_in_a_loki();
+    let mut at = open(Start::Fits, &server, cx);
+    at.type_in("anna bell");
+    at.wait_for_server();
+    at.press("enter");
+    at.press("enter");
+    assert!(looks_through_fits(&mut at));
+}
+
+#[gpui_kit::test]
+fn on_zkillboard_a_pilot_and_a_ship_are_still_typed_on_from(cx: &mut TestAppContext) {
+    let server = anna_in_a_loki();
+    let mut at = open(Start::Zkill, &server, cx);
+    for name in ["anna bell", "loki"] {
+        at.type_in(name);
+        at.wait_for_server();
+        at.press("enter");
+    }
+    assert_eq!(at.pills(), ["Anna Bell", "Loki"]);
+    assert!(!looks_through_fits(&mut at));
+}

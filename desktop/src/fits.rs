@@ -15,6 +15,13 @@ const KILLS: usize = 40;
 /// EVE names no more ids than this in one go.
 const NAMED_AT_ONCE: usize = 1000;
 
+/// How often zKillboard is asked. What it has no answer kept for waits in a queue there,
+/// which can take half a minute. It goes on when nobody waits any more and keeps what it
+/// found, so asking again gets it at once. Not sooner, which would queue it twice.
+const TRIES: usize = 2;
+/// How long each of them waits.
+const PATIENCE: Duration = Duration::from_secs(40);
+
 /// Where on a ship something sat, in the order a fitting is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Slot {
@@ -327,18 +334,37 @@ fn fits(kills: &[Kill], names: &HashMap<i64, String>) -> Vec<Fit> {
         .collect()
 }
 
+/// What `ask` comes to, asked again while zKillboard is only slow or has a hiccup.
+fn patiently<T>(mut ask: impl FnMut() -> Result<T, ureq::Error>) -> Result<T> {
+    let mut left = TRIES;
+    loop {
+        left -= 1;
+        match ask() {
+            Ok(answer) => return Ok(answer),
+            Err(ureq::Error::Timeout(_) | ureq::Error::StatusCode(500..=599)) if left > 0 => {}
+            Err(ureq::Error::Timeout(_)) => {
+                anyhow::bail!("it is taking too long. Try again in a minute")
+            }
+            Err(ureq::Error::StatusCode(429)) => {
+                anyhow::bail!("it was asked too often. Try again in a minute")
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
 /// Ask zKillboard for the kills at `url`, and EVE what everything on them is called.
 pub(crate) fn fetch(url: &str) -> Result<Vec<Fit>> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
         // Both ask to be told who is calling.
-        .user_agent(concat!(
-            "wormholesystems-desktop/",
-            env!("CARGO_PKG_VERSION")
-        ))
+        .user_agent(crate::USER_AGENT)
         .build()
         .new_agent();
-    let body = agent.get(url).call()?.body_mut().read_to_string()?;
+    let body = patiently(|| {
+        let request = agent.get(url).config().timeout_global(Some(PATIENCE));
+        request.build().call()?.body_mut().read_to_string()
+    })?;
     let kills = read(&body)?;
     let ids: BTreeSet<i64> = kills.iter().flat_map(Kill::ids).collect();
     let ids: Vec<i64> = ids.into_iter().filter(|id| *id > 0).collect();
@@ -384,6 +410,25 @@ mod tests {
           {"flag": 5, "item_type_id": 241, "quantity_dropped": 3, "singleton": 0}]},
        "zkb": {"totalValue": 10000.0}}
     ]"#;
+
+    #[test]
+    fn zkillboard_is_asked_again_only_when_that_may_help() {
+        let asked = |answers: Vec<Result<(), ureq::Error>>| {
+            let (mut answers, mut times) = (answers.into_iter(), 0);
+            let got = patiently(|| {
+                times += 1;
+                answers.next().expect("not asked more often than that")
+            });
+            (got.is_ok(), times)
+        };
+        let slow = || Err(ureq::Error::Timeout(ureq::Timeout::Global));
+        let status = |code| Err(ureq::Error::StatusCode(code));
+        assert_eq!(asked(vec![slow(), Ok(())]), (true, 2));
+        assert_eq!(asked(vec![status(504), Ok(())]), (true, 2));
+        assert_eq!(asked(vec![slow(), slow()]), (false, TRIES));
+        assert_eq!(asked(vec![status(429)]), (false, 1));
+        assert_eq!(asked(vec![status(404)]), (false, 1));
+    }
 
     #[test]
     fn a_kill_is_read_as_what_sat_where() {

@@ -21,14 +21,17 @@ use gpui_kit::{
 use crate::alias;
 use crate::api::NameBookmark;
 use crate::api::{Beat, Client, MapEntry, MapSnapshot, SignatureCatalog, SignatureEdit};
+use crate::capture;
 use crate::chatlog::{self, ChatEvent, Watcher};
 use crate::config::{Config, OverlaySetting, Tracking};
 use crate::destination::{self, Choice, Route, Start};
 use crate::focus::{self, Focus};
 use crate::fresh::Freshness;
+use crate::glimpse;
 use crate::home::Ways;
 use crate::hotkeys::{self, Action, Press, Registry};
 use crate::jump::Grid;
+use crate::ocr;
 use crate::opening::Opens;
 use crate::overlay;
 use crate::plan::{
@@ -119,6 +122,7 @@ struct LogLine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Wanted {
     Alias,
+    Capture,
     Destination,
     Guide,
     Overlay,
@@ -1502,6 +1506,8 @@ impl DesktopApp {
             Action::SetAlias => return self.open_alias(cx),
             Action::Destination => return self.open_destination(Start::Places, cx),
             Action::Zkill => return self.open_destination(Start::Zkill, cx),
+            Action::Fits => return self.open_destination(Start::Fits, cx),
+            Action::ReadPilot => return self.read_pilot(cx),
             _ => {}
         }
         if self.sigs.read(cx).ask.is_some() {
@@ -2034,6 +2040,53 @@ impl DesktopApp {
     }
 
     // Destinations.
+
+    /// Have a piece of the screen picked, and look up the pilot in it: the fittings they
+    /// lost in the ship that is there too, or their page.
+    fn read_pilot(&mut self, cx: &mut Context<'_, Self>) {
+        let busy = self.opening.contains_key(&Wanted::Capture)
+            || self.opening.contains_key(&Wanted::Destination);
+        if busy || self.destination_window.is_some() {
+            return;
+        }
+        let Some(client) = self.client() else {
+            return self.tell(Tone::Problem, "Sign in before searching".into(), cx);
+        };
+        let picked = capture::select(cx);
+        let reading = cx.spawn(async move |this, cx| {
+            let seen = async {
+                let Some(picture) = picked.await? else {
+                    return Ok(None);
+                };
+                let look = async move { glimpse::identify(&client, &ocr::read(&picture)?) };
+                cx.background_spawn(look).await.map(Some)
+            };
+            let seen: anyhow::Result<_> = seen.await;
+            this.update(cx, |this, cx| {
+                // This is what runs, and it is nearly done: let it finish.
+                if let Some(reading) = this.opening.remove(&Wanted::Capture) {
+                    reading.detach();
+                }
+                if let Ok(Some(seen)) = &seen {
+                    this.note(Level::Info, format!("Read off the screen: {}", seen.read));
+                }
+                match seen {
+                    Ok(None) => {}
+                    Ok(Some(seen))
+                        if seen.pilot.is_none() && seen.ship.is_none() && seen.text.is_empty() =>
+                    {
+                        this.tell(Tone::Problem, "No name to read there".into(), cx);
+                    }
+                    Ok(Some(seen)) => this.open_destination(Start::Seen(Box::new(seen)), cx),
+                    Err(err) => {
+                        this.tell(Tone::Problem, format!("Could not look it up: {err}"), cx);
+                    }
+                }
+            })
+            .ok();
+        });
+        self.opening.insert(Wanted::Capture, reading);
+    }
 
     /// Open the dialog that searches for somewhere to fly to, or for something to look up
     /// on zKillboard.

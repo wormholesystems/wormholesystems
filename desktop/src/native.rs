@@ -140,6 +140,110 @@ pub(crate) fn give_back(to: Foreground) {
     unsafe { SetForegroundWindow(std::ptr::without_provenance_mut(to.0)) };
 }
 
+/// What the screen shows where `area` of the window is, the window itself included.
+#[cfg(windows)]
+pub(crate) fn picture_of(
+    window: &Window,
+    area: gpui_kit::Bounds<Pixels>,
+) -> Option<image::RgbImage> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, ClientToScreen, CreateCompatibleBitmap,
+        CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
+        SRCCOPY, SelectObject,
+    };
+
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::Win32(h) = handle.as_raw() else {
+        return None;
+    };
+    let scale = window.scale_factor();
+    let (width, height) = (
+        physical(area.size.width, scale),
+        physical(area.size.height, scale),
+    );
+    let (wide, tall) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    let mut at = POINT {
+        x: physical(area.origin.x, scale),
+        y: physical(area.origin.y, scale),
+    };
+    // SAFETY: `hwnd` is the live window GPUI gave us a handle to and `at` a local the call
+    // rewrites in the screen's coordinates.
+    if unsafe { ClientToScreen(hwnd(&h), &raw mut at) } == 0 {
+        return None;
+    }
+    let mut info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: u32::try_from(size_of::<BITMAPINFOHEADER>()).ok()?,
+            biWidth: width,
+            // Negative: the first row is the top one.
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // Four bytes to a pixel: blue, green, red and one that means nothing.
+    let mut pixels = vec![0u8; usize::try_from(wide.checked_mul(tall)?.checked_mul(4)?).ok()?];
+    // SAFETY: null asks for the whole screen's context, which is given back below.
+    let screen = unsafe { GetDC(std::ptr::null_mut()) };
+    if screen.is_null() {
+        return None;
+    }
+    // SAFETY: `screen` is a live context; what is made from it is deleted below.
+    let memory = unsafe { CreateCompatibleDC(screen) };
+    // SAFETY: as above.
+    let bitmap = unsafe { CreateCompatibleBitmap(screen, width, height) };
+    // SAFETY: both were just made; a null one is refused.
+    let before = unsafe { SelectObject(memory, bitmap) };
+    // SAFETY: copies between two contexts that are live, within the bitmap's size.
+    let copied = unsafe { BitBlt(memory, 0, 0, width, height, screen, at.x, at.y, SRCCOPY) } != 0;
+    // The bitmap must not be in a context while it is read.
+    // SAFETY: puts back what the context came with.
+    unsafe { SelectObject(memory, before) };
+    // SAFETY: `pixels` has room for `tall` rows of `wide` pixels at the 32 bits `info` asks
+    // for, and `info` is a local that outlives the call.
+    let rows = unsafe {
+        GetDIBits(
+            memory,
+            bitmap,
+            0,
+            tall,
+            pixels.as_mut_ptr().cast(),
+            &raw mut info,
+            DIB_RGB_COLORS,
+        )
+    };
+    // SAFETY: made above and used no more.
+    unsafe { DeleteObject(bitmap) };
+    // SAFETY: as above.
+    unsafe { DeleteDC(memory) };
+    // SAFETY: gives back the context taken above.
+    unsafe { ReleaseDC(std::ptr::null_mut(), screen) };
+    if !copied || rows == 0 {
+        return None;
+    }
+    let rgb = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[2], p[1], p[0]]);
+    image::RgbImage::from_raw(wide, tall, rgb.collect())
+}
+
+/// Logical pixels as the physical ones the screen is measured in.
+#[cfg(windows)]
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "screen coordinates are far inside i32, and are rounded first"
+)]
+fn physical(logical: Pixels, scale: f32) -> i32 {
+    (f32::from(logical) * scale).round() as i32
+}
+
 /// Give the window the light or dark app icon, as the theme goes. The exe's own icon, the
 /// one Explorer shows, stays the light one.
 #[cfg(windows)]
