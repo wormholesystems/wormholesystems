@@ -51,9 +51,10 @@ jobs:
             runner: macos-latest
             triple: aarch64-apple-darwin
             updater: macos-aarch64
-          # Intel Macs are cross-compiled on the Apple silicon runner, as wsctl's are.
+          # Intel Macs are cross-compiled on the Apple silicon runner, as wsctl's are. Not on
+          # macos-latest, which often has no second one free.
           - target: macos-x86_64
-            runner: macos-latest
+            runner: macos-15
             triple: x86_64-apple-darwin
             updater: macos-x86_64
             cross: true
