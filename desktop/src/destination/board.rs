@@ -2,6 +2,7 @@
 //! as pills, and the fittings of what a page lists. See [`crate::killboard`].
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::component::Theme;
 use gpui_kit::component::input::Input;
@@ -12,6 +13,7 @@ use gpui_kit::{
 };
 
 use crate::fits::{self, Fit, Slot};
+use crate::glimpse::Seen;
 use crate::killboard::{Board, Command, Kind, Page, Part, Pill};
 use crate::theme::HEADING;
 use crate::ui::rpx;
@@ -21,6 +23,9 @@ use super::view::{ROW, fit_head, hint, icon, keycap, pill, rack};
 use super::{
     DestinationDialog, EVE_LETTERS, FITTING_ICON, SETTLE_BOARD, SETTLE_EVE, WRECK_ICON, stepped,
 };
+
+/// How long zKillboard may take before it is said that it does.
+const SLOW: Duration = Duration::from_secs(2);
 
 /// What follows taking a row on zKillboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +42,8 @@ pub(super) struct Preview {
     url: String,
     /// `None` until zKillboard has answered, then the ships or why there are none.
     pub(super) found: Option<Result<Vec<Fit>, String>>,
+    /// It takes long enough to say so.
+    slow: bool,
     /// Which of them is shown.
     pub(super) at: usize,
     /// Which of them was copied last, to say so until another is turned to.
@@ -53,6 +60,33 @@ impl Preview {
 }
 
 impl DestinationDialog {
+    /// Start with who and what was read off the screen: with both, on the fittings that
+    /// pilot lost in that ship. A name nobody has is typed in, to be put right.
+    pub(super) fn start_from(
+        &mut self,
+        seen: Seen,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Seen {
+            pilot, ship, text, ..
+        } = seen;
+        let both = pilot.is_some() && ship.is_some();
+        let unknown = pilot.is_none();
+        let board = self.board.get_or_insert_default();
+        for page in [pilot, ship].into_iter().flatten() {
+            board.add(Pill::Page(page));
+        }
+        let pictures = board.pages().filter_map(Page::picture).collect();
+        self.fetch(pictures, cx);
+        if both {
+            self.show_fits(window, cx);
+        } else if unknown {
+            self.set_text(&text, window, cx);
+            self.search(window, cx);
+        }
+    }
+
     /// List the commands that start with `word`. They are known, so they are there at once.
     pub(super) fn suggest(&mut self, word: &str, cx: &mut Context<'_, Self>) {
         let like = Command::like(word, &Board::offered(self.board.as_ref()));
@@ -114,9 +148,14 @@ impl DestinationDialog {
             self.lock();
             self.set_text("", window, cx);
             self.search(window, cx);
-            if !open {
+            // Nothing more to say: a pilot and a ship are all a fitting takes.
+            let said = self.board.as_ref().is_some_and(Board::is_a_fitting);
+            if !open && !said {
                 return;
             }
+        }
+        if self.board.as_ref().is_some_and(|board| board.for_fits) {
+            return self.show_fits(window, cx);
         }
         if let Some(url) = self.board.as_ref().and_then(Board::url) {
             cx.open_url(&url);
@@ -134,10 +173,29 @@ impl DestinationDialog {
         self.preview = Some(Preview {
             url: url.clone(),
             found: None,
+            slow: false,
             at: 0,
             copied: None,
         });
         cx.notify();
+        // A test asks nothing of the internet.
+        if cfg!(test) {
+            return;
+        }
+        cx.spawn({
+            let url = url.clone();
+            async move |this, cx| {
+                cx.background_executor().timer(SLOW).await;
+                this.update(cx, |this, cx| {
+                    if let Some(preview) = this.preview.as_mut().filter(|one| one.url == url) {
+                        preview.slow = true;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
         cx.spawn_in(window, async move |this, cx| {
             let found = cx
                 .background_spawn({
@@ -387,6 +445,9 @@ impl DestinationDialog {
 
     /// The same while something is looked up on zKillboard.
     pub(super) fn board_status(&self, board: &Board) -> Option<&'static str> {
+        if self.preview.as_ref().is_some_and(|one| one.slow) {
+            return Some("zKillboard is slow to answer. This can take up to a minute…");
+        }
         let part = self.asked_for.as_ref();
         if part.is_none_or(|part| part.name.chars().count() < 2) {
             return Some(board.prompt());
@@ -480,10 +541,11 @@ impl DestinationDialog {
         let listed = !self.hits.is_empty() || !self.suggested.is_empty();
         let on_board = self.board.is_some();
         let whole = self.board.as_ref().is_some_and(|b| b.url().is_some());
+        let for_fits = self.board.as_ref().is_some_and(|board| board.for_fits);
         // What is listed is taken; with nothing more typed Enter goes on to the page.
         let enter = match (on_board, listed) {
             (_, true) => Some("Take"),
-            (true, false) if !typed && whole => Some("Open"),
+            (true, false) if !typed && whole => Some(if for_fits { "Fits" } else { "Open" }),
             _ => None,
         };
         div()
@@ -506,7 +568,15 @@ impl DestinationDialog {
                     keycap(theme).child("Shift"),
                     key("icons/corner-down-left.svg"),
                 ];
-                d.child(hint(keys, "Take and open", theme))
+                d.child(hint(
+                    keys,
+                    if for_fits {
+                        "Take and show fits"
+                    } else {
+                        "Take and open"
+                    },
+                    theme,
+                ))
             })
             .when(on_board && !listed, |d| {
                 // One Alt for all of them: the line has no room for four.

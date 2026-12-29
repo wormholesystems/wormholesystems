@@ -719,10 +719,7 @@ impl Client {
                     .root_certs(ureq::tls::RootCerts::PlatformVerifier)
                     .build(),
             )
-            .user_agent(concat!(
-                "wormholesystems-desktop/",
-                env!("CARGO_PKG_VERSION")
-            ))
+            .user_agent(crate::USER_AGENT)
             .build()
             .new_agent();
         Client {

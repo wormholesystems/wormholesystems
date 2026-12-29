@@ -63,8 +63,20 @@ you just flew and name the system you are in.
   name takes the search scope; without it, type the whole name.
 - Alt+F, or `fittings` (`fit` or just `f` will do), shows what was fitted to the ships the page lists, the newest losses
   first: Tab and Shift+Tab go through them, Enter opens that kill on zKillboard, Esc goes
-  back to the search. The kills come from zKillboard and the names from EVE, straight
+  back to the search. The kills come from our mirror of zKillboard (api.killmail.space),
+  or from zKillboard when that cannot answer, and the names from EVE, straight
   from the app.
+- Ctrl+Alt+T goes straight for the fittings: type a pilot, Enter, a ship, Enter, and the ones
+  that pilot lost in it are shown. Enter without a ship shows those of all their ships.
+- Ctrl+Alt+S looks up a pilot on the screen: drag a box around a row of the overview, the
+  selected item, a target or the directional scan. With a ship next to the name, it goes
+  straight to the fittings that pilot lost in one; without, to the pilot on zKillboard. One
+  pilot at a time. The text is read on the computer itself (`ocr.rs`, with the models in
+  `assets/ocr`), and only the names it could be are sent to EVE, to see which exist
+  (`glimpse.rs`). A ship whose name was misread or cut off by the column is the closest one the server
+  has. A name nobody has is put in the search to correct. Linux picks the
+  box through the desktop portal (on Hyprland that needs `slurp` and `grim`), macOS through
+  `screencapture`, which asks for the Screen Recording permission once.
 - Hole keys act on the last hole jumped and copy the updated bookmark afterwards, so a
   `{mass}` or `{life}` token in your format stays right.
 - On a map split over tabs, the app works on the tab that draws the system you are in:
@@ -86,7 +98,7 @@ you just flew and name the system you are in.
 
 Default keys: Ctrl+Alt+V pastes the scan, Ctrl+Alt+D deletes what it no longer sees,
 Ctrl+Alt+O shows or hides the overlay, Ctrl+Alt+A names the system, Ctrl+Alt+F searches
-for a destination, Ctrl+Alt+Z searches zKillboard, Ctrl+Alt+B copies the bookmark again, and Ctrl+Alt+R, C and E mark the hole reduced, critical or end of life.
+for a destination, Ctrl+Alt+Z searches zKillboard, Ctrl+Alt+T searches for fittings, Ctrl+Alt+S looks up a pilot on the screen, Ctrl+Alt+B copies the bookmark again, and Ctrl+Alt+R, C and E mark the hole reduced, critical or end of life.
 The hole keys wait until a jump's signature is picked.
 
 Closing the window keeps the app running in the tray, overlay and keys included. Click the
@@ -104,7 +116,7 @@ focus, which EVE under Proton is.
 To have them everywhere, bind a key in the compositor to
 `wormholesystems --run <action>`, which asks the running app to do what a shortcut does:
 `paste_scan`, `delete_missing`, `toggle_overlay`, `set_alias`, `destination`, `zkill`,
-`copy_bookmark`, `mass_reduced`, `mass_critical`, `mass_stable`, `eol` or `life_stable`.
+`fits`, `read_pilot`, `copy_bookmark`, `mass_reduced`, `mass_critical`, `mass_stable`, `eol` or `life_stable`.
 
 ## Look
 

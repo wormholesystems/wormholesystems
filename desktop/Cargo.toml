@@ -1,6 +1,6 @@
 [package]
 name = "wormholesystems-desktop"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 license = "MIT"
 description = "Maps scans and jumps from shortcuts, with an overlay above the game"
@@ -20,7 +20,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 dirs = "7"
 global-hotkey = "0.11"
 gpui-kit = "1.0.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+ocrs = { version = "0.14", default-features = false, features = ["onnx"] }
 resvg = { version = "0.51", default-features = false }
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1.2"
@@ -33,6 +36,7 @@ zbus = { version = "6", default-features = false, features = ["default-rt"] }
 
 # The overlay window: click-through, above the game.
 [target.'cfg(windows)'.dependencies]
+async-channel = "2.5"
 raw-window-handle = "0.6.2"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
 
@@ -48,6 +52,17 @@ winresource = { version = "0.1", default-features = false }
 # GPUI's test platform: headless windows, simulated keys and a clock the test moves.
 gpui-kit = { version = "1.0.0", features = ["test-support"] }
 tempfile = "3"
+
+# Reading the screen takes the better part of a minute without.
+[profile.dev.package]
+image.opt-level = 3
+ocrs.opt-level = 3
+rten.opt-level = 3
+rten-gemm.opt-level = 3
+rten-imageproc.opt-level = 3
+rten-simd.opt-level = 3
+rten-tensor.opt-level = 3
+rten-vecmath.opt-level = 3
 
 [profile.release]
 strip = true

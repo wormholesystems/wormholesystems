@@ -1,5 +1,6 @@
 //! What was fitted to the ships on a zKillboard page, to look through before opening one.
-//! zKillboard lists the kills with everything that was on board, and EVE names the types.
+//! Our own mirror lists the kills with everything that was on board, and zKillboard does when
+//! the mirror cannot. EVE names the types.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
@@ -14,6 +15,19 @@ const CARGO: i64 = 5;
 const KILLS: usize = 40;
 /// EVE names no more ids than this in one go.
 const NAMED_AT_ONCE: usize = 1000;
+
+/// What answers as zKillboard's API does, only at once: the zkill-mirror project.
+const MIRROR: &str = "https://api.killmail.space/api/";
+const ZKILLBOARD: &str = "https://zkillboard.com/api/";
+/// How long the mirror gets before zKillboard is asked.
+const MIRROR_PATIENCE: Duration = Duration::from_secs(4);
+
+/// How often zKillboard is asked. What it has no answer kept for waits in a queue there,
+/// which can take half a minute. It goes on when nobody waits any more and keeps what it
+/// found, so asking again gets it at once. Not sooner, which would queue it twice.
+const TRIES: usize = 2;
+/// How long each of them waits.
+const PATIENCE: Duration = Duration::from_secs(40);
 
 /// Where on a ship something sat, in the order a fitting is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,8 +92,8 @@ pub(crate) struct Fit {
     pub system: String,
     /// The day it was lost, as zKillboard writes it.
     pub day: String,
-    /// What it was all worth, in ISK.
-    pub value: f64,
+    /// What it was all worth, in ISK. The mirror does not know it for old kills.
+    pub value: Option<f64>,
     pub racks: Vec<(Slot, Vec<Module>)>,
     /// The same as EFT writes a fitting, which the game and the fitting tools read.
     pub eft: String,
@@ -96,15 +110,15 @@ impl Fit {
     }
 
     /// What it was worth, as short as it is said: 1.2b, 340m, 12k.
-    pub(crate) fn worth(&self) -> String {
-        let value = self.value;
-        if value >= 1e9 {
+    pub(crate) fn worth(&self) -> Option<String> {
+        let value = self.value?;
+        Some(if value >= 1e9 {
             format!("{:.1}b", value / 1e9)
         } else if value >= 1e6 {
             format!("{:.0}m", value / 1e6)
         } else {
             format!("{:.0}k", value / 1e3)
-        }
+        })
     }
 
     /// How long ago that day was on `today`, as it is said. None for a day that cannot be
@@ -170,8 +184,8 @@ struct Item {
 
 #[derive(Debug, Default, Deserialize)]
 struct Zkb {
-    #[serde(default, rename = "totalValue")]
-    total_value: f64,
+    #[serde(rename = "totalValue")]
+    total_value: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -327,19 +341,52 @@ fn fits(kills: &[Kill], names: &HashMap<i64, String>) -> Vec<Fit> {
         .collect()
 }
 
-/// Ask zKillboard for the kills at `url`, and EVE what everything on them is called.
+/// What `ask` comes to, asked again while zKillboard is only slow or has a hiccup.
+fn patiently<T>(mut ask: impl FnMut() -> Result<T, ureq::Error>) -> Result<T> {
+    let mut left = TRIES;
+    loop {
+        left -= 1;
+        match ask() {
+            Ok(answer) => return Ok(answer),
+            Err(ureq::Error::Timeout(_) | ureq::Error::StatusCode(500..=599)) if left > 0 => {}
+            Err(ureq::Error::Timeout(_)) => {
+                anyhow::bail!("it is taking too long. Try again in a minute")
+            }
+            Err(ureq::Error::StatusCode(429)) => {
+                anyhow::bail!("it was asked too often. Try again in a minute")
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
+/// The kills the mirror has for a list of zKillboard's. `None` when it cannot say: it is not
+/// there, still filling up, or not asked for that (stations), and zKillboard has to.
+fn mirrored(agent: &ureq::Agent, mirror: &str, url: &str) -> Option<Vec<Kill>> {
+    let url = format!("{mirror}{}", url.strip_prefix(ZKILLBOARD)?);
+    let request = agent.get(&url).config();
+    let request = request.timeout_global(Some(MIRROR_PATIENCE)).build();
+    let body = request.call().ok()?.body_mut().read_to_string().ok()?;
+    read(&body).ok()
+}
+
+/// Find the kills zKillboard lists at `url`, and ask EVE what everything on them is called.
 pub(crate) fn fetch(url: &str) -> Result<Vec<Fit>> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
         // Both ask to be told who is calling.
-        .user_agent(concat!(
-            "wormholesystems-desktop/",
-            env!("CARGO_PKG_VERSION")
-        ))
+        .user_agent(crate::USER_AGENT)
         .build()
         .new_agent();
-    let body = agent.get(url).call()?.body_mut().read_to_string()?;
-    let kills = read(&body)?;
+    let mirror = std::env::var("KILLMAILS_URL");
+    let mirror = mirror.as_deref().unwrap_or(MIRROR);
+    let kills = match mirrored(&agent, mirror, url) {
+        Some(kills) => kills,
+        None => read(&patiently(|| {
+            let request = agent.get(url).config().timeout_global(Some(PATIENCE));
+            request.build().call()?.body_mut().read_to_string()
+        })?)?,
+    };
     let ids: BTreeSet<i64> = kills.iter().flat_map(Kill::ids).collect();
     let ids: Vec<i64> = ids.into_iter().filter(|id| *id > 0).collect();
     let mut names = HashMap::new();
@@ -386,6 +433,57 @@ mod tests {
     ]"#;
 
     #[test]
+    fn zkillboard_is_asked_again_only_when_that_may_help() {
+        let asked = |answers: Vec<Result<(), ureq::Error>>| {
+            let (mut answers, mut times) = (answers.into_iter(), 0);
+            let got = patiently(|| {
+                times += 1;
+                answers.next().expect("not asked more often than that")
+            });
+            (got.is_ok(), times)
+        };
+        let slow = || Err(ureq::Error::Timeout(ureq::Timeout::Global));
+        let status = |code| Err(ureq::Error::StatusCode(code));
+        assert_eq!(asked(vec![slow(), Ok(())]), (true, 2));
+        assert_eq!(asked(vec![status(504), Ok(())]), (true, 2));
+        assert_eq!(asked(vec![slow(), slow()]), (false, TRIES));
+        assert_eq!(asked(vec![status(429)]), (false, 1));
+        assert_eq!(asked(vec![status(404)]), (false, 1));
+    }
+
+    #[test]
+    fn the_mirror_is_only_believed_when_it_answers() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let mirror = format!("http://{}/api/", listener.local_addr().expect("bound"));
+        let server = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for (status, body) in [("200 OK", KILLS), ("200 OK", "[]"), ("400 No", "{}")] {
+                let (mut stream, _) = listener.accept().expect("a caller");
+                let mut request = [0; 2048];
+                let read = stream.read(&mut request).expect("a request");
+                let request = String::from_utf8_lossy(&request[..read]);
+                asked.extend(request.lines().next().map(str::to_string));
+                let length = body.len();
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {length}");
+                write!(stream, "{head}\r\nConnection: close\r\n\r\n{body}").expect("answers");
+            }
+            asked
+        });
+        let agent = ureq::Agent::new_with_defaults();
+        let ask = |url| mirrored(&agent, &mirror, url).map(|kills| kills.len());
+        let url = "https://zkillboard.com/api/losses/characterID/1/";
+        assert_eq!(ask(url), Some(1));
+        // There being none is an answer too.
+        assert_eq!(ask(url), Some(0));
+        assert_eq!(ask(url), None);
+        let asked = server.join().expect("served");
+        assert_eq!(asked[0], "GET /api/losses/characterID/1/ HTTP/1.1");
+        // Nobody there any more.
+        assert_eq!(ask(url), None);
+    }
+
+    #[test]
     fn a_kill_is_read_as_what_sat_where() {
         let kills = read(KILLS).expect("reads");
         // The capsule had nothing fitted.
@@ -397,7 +495,7 @@ mod tests {
             ("Tormentor", "2025-02-04")
         );
         assert_eq!(fit.system, "#31000247");
-        assert_eq!(fit.worth(), "1.2b");
+        assert_eq!(fit.worth().as_deref(), Some("1.2b"));
         let ago = |y, m, d| fit.ago(NaiveDate::from_ymd_opt(y, m, d).expect("a day"));
         assert_eq!(ago(2025, 2, 4).as_deref(), Some("today"));
         assert_eq!(ago(2025, 2, 5).as_deref(), Some("yesterday"));

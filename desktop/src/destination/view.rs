@@ -501,7 +501,7 @@ pub(super) fn fit_head(fit: &Fit, nth: String, pictures: &Pictures, theme: &Them
         .font_family(HEADING)
         .text_size(rpx(14.0))
         .text_color(theme.primary)
-        .child(format!("{} ISK", fit.worth()));
+        .children(fit.worth().map(|worth| format!("{worth} ISK")));
     let nth = div().text_size(rpx(11.5)).text_color(muted).child(nth);
     div()
         .flex()

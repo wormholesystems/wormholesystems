@@ -251,6 +251,8 @@ pub(crate) struct Board {
     pub pills: Vec<Pill>,
     /// What kind of name is being typed, `None` for anybody.
     pub open: Option<Kind>,
+    /// It is the fittings that are wanted, and not the page.
+    pub for_fits: bool,
 }
 
 impl Board {
@@ -287,6 +289,12 @@ impl Board {
         like
     }
 
+    /// Whether it is said whose fittings are wanted, and of which ship.
+    pub(crate) fn is_a_fitting(&self) -> bool {
+        let of = |asked: fn(Kind) -> bool| self.pages().any(|page| asked(page.kind));
+        self.for_fits && of(Kind::is_somebody) && of(|kind| kind == Kind::Ship)
+    }
+
     /// Whether there is a page of somebody or something yet, which the rest narrows down.
     pub(crate) fn narrows(&self) -> bool {
         self.pages().next().is_some()
@@ -309,8 +317,12 @@ impl Board {
             Pill::Only(only) => Some(*only),
             Pill::Page(_) => None,
         });
-        let parts = self
-            .pages()
+        let mut pages: Vec<&Page> = self.pages().collect();
+        // In one order, whichever was picked first: zKillboard does not mind, but the cache
+        // in front of it keeps an answer by its address.
+        pages.sort_by_key(|page| page.kind);
+        let parts = pages
+            .iter()
             .map(|page| format!("{}/{}/", page.kind.asked_as(), page.id));
         let pages: String = parts.collect();
         if pages.is_empty() {
@@ -366,6 +378,10 @@ impl Board {
     /// What to type next, while there is no name to look for.
     pub(crate) fn prompt(&self) -> &'static str {
         match self.open {
+            None if self.for_fits && self.narrows() => {
+                "Type a ship, or press Enter for the fittings of all of them."
+            }
+            None if self.for_fits => "Type a pilot and then a ship.",
             None if self.pages().next().is_some() => {
                 "Enter opens it. Type on to narrow it down: a ship, a system, losses, fits."
             }
@@ -382,6 +398,8 @@ impl Board {
     /// The same, in the empty field itself.
     pub(crate) fn placeholder(&self) -> &'static str {
         match self.open {
+            None if self.for_fits && self.narrows() => "Ship",
+            None if self.for_fits => "Pilot",
             None if self.pages().next().is_some() => "",
             None => "Pilot, corporation, alliance, ship or system",
             Some(_) => "Name",
@@ -630,10 +648,7 @@ pub(crate) fn around(system_id: i64, around: Around) -> Option<String> {
     const ESI: &str = "https://esi.evetech.net/latest/universe";
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(10)))
-        .user_agent(concat!(
-            "wormholesystems-desktop/",
-            env!("CARGO_PKG_VERSION")
-        ))
+        .user_agent(crate::USER_AGENT)
         .build()
         .new_agent();
     let mut system = agent
@@ -668,7 +683,10 @@ mod tests {
     }
 
     fn board(pills: Vec<Pill>) -> Board {
-        Board { pills, open: None }
+        Board {
+            pills,
+            ..Board::default()
+        }
     }
 
     #[test]
@@ -854,6 +872,16 @@ mod tests {
         assert_eq!(board.pills, [Pill::Only(Only::Kills)]);
         board.toggle(Only::Kills);
         assert_eq!(board.pills, []);
+    }
+
+    #[test]
+    fn the_kills_have_one_address_whichever_was_picked_first() {
+        let pilot = || Pill::Page(Page::new(Kind::Pilot, 1, "Anna Bell".into()));
+        let loki = || Pill::Page(ship(29990, "Loki"));
+        let first = board(vec![pilot(), loki()]).kills_url();
+        assert_eq!(first, board(vec![loki(), pilot()]).kills_url());
+        let address = "https://zkillboard.com/api/losses/characterID/1/shipTypeID/29990/";
+        assert_eq!(first.as_deref(), Some(address));
     }
 
     #[test]
