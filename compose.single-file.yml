@@ -1,0 +1,152 @@
+# WormholeSystems in one file, for where a compose file is all you can hand over (Portainer,
+# Coolify, a NAS): nothing here is read from the checkout, so paste it and set the variables.
+# With a checkout, docker-compose.yml is the better one: it has backups and your own
+# Postgres, and wsctl looks after it. See "Without a checkout" in docs/deployment.md.
+#
+# Has to be set:
+#   WS_PUBLIC_URL        the address people open, https://map.example.com, no slash at the end
+#   WS_CONTACT_NAME      your character's name, and
+#   WS_CONTACT_EMAIL     an address you read: sent along with every request to ESI and zKillboard
+#   POSTGRES_PASSWORD    letters and digits; set it before the first start and leave it
+#   EVE_CLIENT_ID        from your application on https://developers.eveonline.com, whose
+#   EVE_CLIENT_SECRET    callback is WS_PUBLIC_URL and then /auth/callback
+#
+# How it is reached, one of:
+#   WS_DOMAIN=map.example.com   Caddy gets the certificate itself. Needs ports 80 and 443.
+#   HTTP_PORT=8080              WS_DOMAIN left out: plain http on that port, for a proxy of
+#                               yours that does https. HTTPS_PORT has to be a free one too.
+#
+# .env.example says what the optional ones under `api` do.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wormholesystems
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: wormholesystems
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wormholesystems"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  api:
+    image: ghcr.io/wormholesystems/wormholesystems-api:${WS_VERSION:-main}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://wormholesystems:${POSTGRES_PASSWORD}@db:5432/wormholesystems
+      LISTEN_ADDR: 0.0.0.0:3000
+      WS_PUBLIC_URL: ${WS_PUBLIC_URL:?set WS_PUBLIC_URL}
+      WS_CONTACT_NAME: ${WS_CONTACT_NAME:?set WS_CONTACT_NAME}
+      WS_CONTACT_EMAIL: ${WS_CONTACT_EMAIL:?set WS_CONTACT_EMAIL}
+      EVE_CLIENT_ID: ${EVE_CLIENT_ID:?set EVE_CLIENT_ID}
+      EVE_CLIENT_SECRET: ${EVE_CLIENT_SECRET:?set EVE_CLIENT_SECRET}
+      EVE_REDIRECT_URI: ${WS_PUBLIC_URL}/auth/callback
+      # From here on optional.
+      ALLOWED_AFFILIATION_IDS: ${ALLOWED_AFFILIATION_IDS:-}
+      MAP_CREATOR_AFFILIATION_IDS: ${MAP_CREATOR_AFFILIATION_IDS:-}
+      ZKB_LISTEN: ${ZKB_LISTEN:-}
+      KILLMAIL_BACKFILL_DAYS: ${KILLMAIL_BACKFILL_DAYS:-}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      DISCORD_REDIRECT_URI: ${WS_PUBLIC_URL}/discord/callback
+      DISCORD_PUBLIC_KEY: ${DISCORD_PUBLIC_KEY:-}
+      DISCORD_APPLICATION_ID: ${DISCORD_APPLICATION_ID:-}
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - sde:/app/data/sde
+      - uploads:/app/data/uploads
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      # The first start downloads the static data (~550MB) before it listens.
+      start_period: 20m
+    logging: *logging
+
+  web:
+    image: ghcr.io/wormholesystems/wormholesystems-web:${WS_VERSION:-main}
+    restart: unless-stopped
+    environment:
+      API_BASE: http://api:3000
+      PORT: 3001
+    depends_on:
+      - api
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/robots.txt"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging: *logging
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      WS_DOMAIN: ${WS_DOMAIN:-:80}
+      # Whose X-Forwarded-For to believe. `private_ranges` behind a proxy of yours, or every
+      # visitor has the proxy's address.
+      WS_TRUSTED_PROXIES: ${WS_TRUSTED_PROXIES:-127.0.0.1/32}
+      # The Caddyfile of this repository, cut down. `$$` is compose's way to write `$`.
+      CADDYFILE: |
+        {
+        	servers {
+        		trusted_proxies static {$$WS_TRUSTED_PROXIES}
+        	}
+        }
+
+        {$$WS_DOMAIN} {
+        	header {
+        		?X-Content-Type-Options nosniff
+        		?Referrer-Policy strict-origin-when-cross-origin
+        		?X-Frame-Options SAMEORIGIN
+        		?Strict-Transport-Security "max-age=31536000"
+        		-Server
+        	}
+
+        	@api path /api/* /ws/* /auth/* /discord/*
+        	handle @api {
+        		reverse_proxy api:3000
+        	}
+        	handle {
+        		reverse_proxy web:3001
+        	}
+        }
+    # An image reads its config from a file, so it is written to one first.
+    command:
+      - sh
+      - -c
+      - printf '%s' "$$CADDYFILE" > /etc/caddy/Caddyfile && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+      - web
+    logging: *logging
+
+volumes:
+  pgdata:
+  sde:
+  uploads:
+  caddy_data:
+  caddy_config:

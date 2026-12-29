@@ -75,6 +75,8 @@ updates itself from there. How it works and how to build it is in
 
 You need Docker, a domain pointed at the machine, and an EVE application from the
 [developer portal](https://developers.eveonline.com/) with the `esi-location.*` scopes.
+A small server does: 2 cores, 2GB of memory and 20GB of disk, or half of that and 5GB
+without the killmail ingest.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://install.wormhole.systems | sh
@@ -91,7 +93,25 @@ a reverse proxy you already have; `wsctl integrate` then prints what that proxy 
 | `wsctl backup` / `wsctl restore` | the same dump, by hand                                     |
 | `wsctl status`                   | what is running and whether it answers                     |
 
-[docs/deployment.md](./docs/deployment.md) covers the rest.
+### Without wsctl
+
+`wsctl` is optional. It writes `.env` and runs `docker compose`, and both can be done by
+hand, with nothing installed on the machine but Docker:
+
+```sh
+git clone https://github.com/wormholesystems/wormholesystems.git
+cd wormholesystems
+cp .env.example .env       # then fill it in
+docker compose pull
+docker compose up -d
+```
+
+The images are prebuilt, for amd64 and arm64. What has to go into `.env`, and how to update
+and back up, is in
+[docs/deployment.md](./docs/deployment.md#without-wsctl), along with the rest.
+
+If you can only paste a compose file somewhere (Portainer, Coolify, a NAS), take
+[`compose.single-file.yml`](./compose.single-file.yml), which needs nothing next to it.
 
 ## Developing
 

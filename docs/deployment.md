@@ -35,7 +35,21 @@ everything else goes to the SvelteKit server. The database port is bound to the 
 
 ## Before you start
 
-A server with Docker Engine and Compose v2, 5GB of disk, and a DNS A record pointing at it.
+A server with Docker Engine and Compose v2, and a DNS A record pointing at it. amd64 or
+arm64 both work.
+
+| | CPU | memory | disk |
+|---|---|---|---|
+| without the killmail ingest | 1 core | 1GB | 5GB |
+| with it (`ZKB_LISTEN=1`) | 2 cores | 2GB | 20GB |
+
+That is for the published images; building them here wants 2GB of memory either way. The
+first start and the killmail import are the busy part, after that it mostly idles.
+
+For comparison, wormhole.systems has about 1,000 users and 500 maps. With 55 characters
+online, the API and the frontend take under 400MB of memory together, and with the database
+about 15% of one core. Its database is 1.8GB, 1.5GB of that killmails, which are kept for
+good and grow by about 2.5GB a year.
 
 ## Images
 
@@ -147,6 +161,95 @@ a few minutes. It lands in a volume, so later restarts and rebuilds reuse it. Wa
 
 ```sh
 docker compose logs -f api
+```
+
+### Without wsctl
+
+Everything wsctl does goes through `docker compose`, so a machine where you cannot or do
+not want to install it only needs Docker (Compose 2.24 or later) and the checkout, which
+has the compose files and the Caddyfile:
+
+```sh
+git clone https://github.com/wormholesystems/wormholesystems.git
+cd wormholesystems
+cp .env.example .env
+chmod 600 .env
+mkdir -p backups           # or Docker makes it, and the dumps, root's
+```
+
+Fill in `.env`:
+
+| key | value |
+|---|---|
+| `WS_CONTACT_NAME`, `WS_CONTACT_EMAIL` | Who runs this install. The server refuses to start without them. |
+| `WS_DOMAIN` | Your domain, pointed at this machine. Blank serves plain http on `HTTP_PORT`. |
+| `POSTGRES_PASSWORD` | Letters and digits, since it ends up in a URL: `openssl rand -hex 24`. Set it before the first start, later it has to be changed in Postgres too. |
+| `EVE_CLIENT_ID`, `EVE_CLIENT_SECRET` | From your application on the [developer portal](https://developers.eveonline.com/applications). |
+| `EVE_REDIRECT_URI` | `https://your-domain/auth/callback`, exactly as registered there. |
+
+Then start it:
+
+```sh
+docker compose pull
+docker compose up -d
+docker compose logs -f api
+```
+
+To update, dump the database first, since migrations run when the API starts and have no
+way back:
+
+```sh
+docker compose run --rm backup dump
+git pull
+docker compose pull
+docker compose up -d
+```
+
+The dump lands in `backups/`. `COMPOSE_PROFILES=backup` in `.env` takes one every day as
+well. To restore one:
+
+```sh
+docker compose stop api
+docker compose run --rm backup restore /backups/wormholesystems-....dump
+docker compose up -d
+```
+
+New static data from CCP does not come with an update. This says whether there is any, and
+fetches it:
+
+```sh
+docker compose run --rm --no-deps api wormholesystems sde-status
+docker compose run --rm --no-deps api wormholesystems sde-fetch --force
+docker compose restart api
+```
+
+For your own Postgres or reverse proxy, set `COMPOSE_FILE` in `.env` to
+`docker-compose.yml` and the overlays you need, separated by colons. They and their
+settings are under [Choosing the pieces](#choosing-the-pieces). A network they join has to
+exist first (`docker network create wormholesystems`).
+
+### Without a checkout
+
+Where a compose file is all you can hand over (Portainer, Coolify, a NAS), use
+[`compose.single-file.yml`](../compose.single-file.yml). It reads no other file, the Caddy
+config included, and keeps everything in volumes. Paste it and set the variables listed at
+its top.
+
+It either gets its own certificate (`WS_DOMAIN`, with ports 80 and 443 free) or serves
+plain http on `HTTP_PORT` for a proxy you already have. In that case also set
+`WS_TRUSTED_PROXIES=private_ranges`, so the API sees the visitor's address and not the
+proxy's.
+
+In Coolify, give the `caddy` service your domain, on port 80, and leave `WS_DOMAIN` out:
+Coolify's own proxy has the certificate. It does not list `HTTP_PORT` and `HTTPS_PORT`, so
+add both by hand (8080 and 8443, say) before the first start. Without them this Caddy wants
+80 and 443, which that proxy already has.
+
+It has no scheduled backups. Before pulling newer images, dump the database from a console
+in the `db` container, and copy the file off the machine:
+
+```sh
+pg_dump -U wormholesystems -Fc wormholesystems > /var/lib/postgresql/data/before-update.dump
 ```
 
 ## Updating
