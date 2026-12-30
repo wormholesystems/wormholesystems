@@ -451,6 +451,8 @@ test('the poller drives the whole jump, from ESI to the prompt', async ({
 		await expect
 			.poll(() => polledPosition(pilotApi, identity.characterId), { timeout: 20_000 })
 			.toBe(J122515);
+		// The page has to have seen it too: a jump is a change from the last position it knew.
+		await expect(page.getByTestId('status-bar')).toContainText('J122515', { timeout: 20_000 });
 
 		await paste(page, 'WHX-401\tCosmic Signature\tWormhole\t\t100%\t1 AU');
 		await expect(page.getByTestId('sig-row')).toHaveCount(1);

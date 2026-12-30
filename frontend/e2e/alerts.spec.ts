@@ -266,3 +266,32 @@ test('a map activity alert picks what members do, and says so in its row', async
 	expect(saved[0].kind).toBe('activity');
 	expect(saved[0].activity_events).toEqual(['callout_cleared']);
 });
+
+test('an alert opened right after saving one stays open', async ({ page, api }) => {
+	const mapId = await createMap(api, 'E2E AlertReopen');
+	await gotoApp(page, `/maps/${mapId}/settings/alerts`);
+
+	await addDestination(page, 'Intel');
+	await page.getByTestId('alert-new').click();
+	await page.getByTestId('alert-name').fill('Kills');
+	await page.getByTestId('alert-destination').click();
+	await page.getByRole('option', { name: 'Intel' }).click();
+
+	// The list comes back before the rest of the page's queries, and the save only settles
+	// once they all have. Hold one of them back to land the click in between.
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(`**/api/maps/${mapId}/alerts/events*`, async (route) => {
+		await held;
+		await route.continue();
+	});
+	await page.getByTestId('alert-save').click();
+	await page.getByTestId('alert-row').getByTestId('alert-edit').click();
+	await expect(page.getByTestId('alert-name')).toHaveValue('Kills');
+
+	const events = page.waitForResponse(`**/api/maps/${mapId}/alerts/events*`);
+	release();
+	await events;
+	await page.waitForTimeout(250);
+	await expect(page.getByTestId('alert-name')).toHaveValue('Kills');
+});
