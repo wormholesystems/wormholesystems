@@ -3,7 +3,11 @@
 /**
  * One stale edge, for the status bar's cleanup popover.
  */
-export type StaleConnection = { connection_id: number, from_name: string, to_name: string, 
+export type StaleConnection = { connection_id: number, 
+/**
+ * The systems at each end; `None` for one nobody has mapped yet.
+ */
+from_name: string | null, to_name: string | null, 
 /**
  * When it was marked critical or expired, whichever it is now.
  */

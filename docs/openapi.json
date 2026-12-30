@@ -14957,8 +14957,6 @@
         "description": "One stale edge, for the status bar's cleanup popover.",
         "required": [
           "connection_id",
-          "from_name",
-          "to_name",
           "critical_since"
         ],
         "properties": {
@@ -14972,10 +14970,17 @@
             "description": "When it was marked critical or expired, whichever it is now."
           },
           "from_name": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The systems at each end; `None` for one nobody has mapped yet."
           },
           "to_name": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

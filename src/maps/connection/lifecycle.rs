@@ -31,8 +31,9 @@ pub struct CleanStaleConnections {
 #[ts(export)]
 pub struct StaleConnection {
     pub connection_id: i64,
-    pub from_name: String,
-    pub to_name: String,
+    /// The systems at each end; `None` for one nobody has mapped yet.
+    pub from_name: Option<String>,
+    pub to_name: Option<String>,
     /// When it was marked critical or expired, whichever it is now.
     pub critical_since: DateTime<Utc>,
 }
@@ -48,13 +49,13 @@ pub async fn list_stale_connections(
     let rows = sqlx::query_as!(
         StaleConnection,
         r#"select c.id as "connection_id!",
-                  fs.name as "from_name!", ts.name as "to_name!",
+                  fs.name as "from_name?", ts.name as "to_name?",
                   c.time_status_updated_at as "critical_since!"
            from tab_connections c
            join map_solar_systems fm on fm.id = c.from_system
-           join solar_systems fs on fs.id = fm.solar_system_id
+           left join solar_systems fs on fs.id = fm.solar_system_id
            join map_solar_systems tm on tm.id = c.to_system
-           join solar_systems ts on ts.id = tm.solar_system_id
+           left join solar_systems ts on ts.id = tm.solar_system_id
            where c.map_id = $1
              and c.time_status in ('critical', 'expired')
              and c.time_status_updated_at < now() - make_interval(mins => $2)
