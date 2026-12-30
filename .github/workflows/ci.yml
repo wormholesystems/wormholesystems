@@ -2,20 +2,29 @@ name: CI
 
 # Four jobs, four questions:
 #   rust      does the backend build, lint and pass its tests against a real Postgres
-#   frontend  does the frontend type-check and pass its unit tests
+#   frontend  is the frontend formatted, does it type-check and pass its unit tests
 #   e2e       does the whole stack pass the Playwright suite, on its own seeded database
 #   offline   can the release image compile without a database
+#
+# main runs them again after a merge for the caches: a pull request can read main's, but not
+# another pull request's.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run before it. Every commit on main finishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 jobs:
   rust:
     name: rust
     runs-on: ubuntu-latest
-    # The format job's fix-up commits are already covered by the run that produced them.
-    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
 
     services:
       postgres:
@@ -89,7 +98,6 @@ jobs:
   e2e:
     name: end-to-end
     runs-on: ubuntu-latest
-    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
 
     services:
       postgres:
@@ -175,7 +183,6 @@ jobs:
   frontend:
     name: frontend
     runs-on: ubuntu-latest
-    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
     defaults:
       run:
         working-directory: frontend
@@ -191,6 +198,9 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Format
+        run: npm run format:check
+
       - name: Type-check
         run: npm run check
 
@@ -200,7 +210,6 @@ jobs:
   offline:
     name: builds without a database
     runs-on: ubuntu-latest
-    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
 
     # `.sqlx` is what lets the release image compile without a database: the Dockerfile
     # builds with SQLX_OFFLINE=true. Nothing local notices when it falls behind, because dev
