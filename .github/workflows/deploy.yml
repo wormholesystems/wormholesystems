@@ -79,7 +79,7 @@ jobs:
       WS_PUBLIC_URL: https://map.example.com
       POSTGRES_PASSWORD: secret
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # The services read .env, so there has to be one.
       - run: cp .env.example .env
       # An empty COMPOSE_FILE is not the same as none: compose reads it as a path.
@@ -92,7 +92,7 @@ jobs:
   caddy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: caddy adapt
         run: |
           adapt() {
@@ -123,8 +123,8 @@ jobs:
     outputs:
       images: ${{ steps.filter.outputs.images }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: dorny/paths-filter@v3
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
         id: filter
         with:
           filters: |
@@ -153,9 +153,9 @@ jobs:
           - image: web
             context: frontend
     steps:
-      - uses: actions/checkout@v5
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           push: false
