@@ -3,7 +3,7 @@
 use crate::common;
 
 use common::catalog::seed_wormhole_system;
-use common::map::{connect, connect_kind, place, raw_signature};
+use common::map::{connect, connect_kind, ghost_for, ghosting, place, raw_signature, scan};
 use common::{SYS_A, SYS_B, member_with_role, world};
 use sqlx::PgPool;
 use wormholesystems::maps::connection::{
@@ -524,6 +524,43 @@ async fn an_expired_hole_is_not_aged_and_goes_stale_after_an_hour() {
             .await
             .unwrap();
     assert_eq!(removed, 1);
+}
+
+/// The sweep takes a stale hole nobody has flown too, so the list has to show it.
+#[tokio::test]
+async fn a_stale_hole_to_an_unmapped_system_is_listed() {
+    use wormholesystems::maps::connection::list_stale_connections;
+    let (pool, _db) = common::db::fresh().await;
+    let w = world(&pool).await;
+    place(&pool, w.owner, w.map_id, SYS_A).await;
+    ghosting(&pool, w.owner, w.map_id).await;
+    let sig = scan(&pool, w.owner, w.map_id, SYS_A, "ABC-123").await;
+    let ghost = ghost_for(&pool, w.map_id, sig).await;
+    let conn: i64 = sqlx::query_scalar("select id from map_connections where to_system = $1")
+        .bind(ghost)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    set_connection_status(
+        &pool,
+        w.owner,
+        SetConnectionStatus {
+            map_id: w.map_id,
+            connection_id: conn,
+            time_status: Some(Some(TimeStatus::Critical)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    marked_ago(&pool, conn, 2).await;
+
+    let stale = list_stale_connections(&pool, w.owner, w.map_id)
+        .await
+        .unwrap();
+    assert_eq!(stale.len(), 1);
+    assert!(stale[0].from_name.is_some());
+    assert_eq!(stale[0].to_name, None);
 }
 
 /// Worst wins on link: an expired signature drags a critical connection along.

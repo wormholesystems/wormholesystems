@@ -220,14 +220,14 @@ test('a character outside every grant is warned about limited access', async ({ 
 
 test('stale connections are offered for a one-click sweep', async ({ page, api }) => {
 	const mapId = await createMap(api, 'E2E Stale');
-	const add = async (sys: number, x: number) => {
+	const add = async (sys: number, x: number, alias: string | null) => {
 		const res = await api.post(`/api/maps/${mapId}/systems/add`, {
-			data: { map_id: mapId, solar_system_id: sys, x, y: 200, alias: null },
+			data: { map_id: mapId, solar_system_id: sys, x, y: 200, alias },
 		});
 		return await createdId(res);
 	};
-	const a = await add(J122515, 200);
-	const b = await add(JITA, 500);
+	const a = await add(J122515, 200, '1a');
+	const b = await add(JITA, 500, null);
 	const conn = await api.post(`/api/maps/${mapId}/connections/add`, {
 		data: { map_id: mapId, from_system: a, to_system: b, kind: 'wormhole' },
 	});
@@ -241,7 +241,10 @@ test('stale connections are offered for a one-click sweep', async ({ page, api }
 	const badge = page.getByTestId('stale-badge');
 	await expect(badge).toHaveText(/1 stale/);
 	await badge.click();
-	await expect(page.getByTestId('stale-list')).toContainText('J122515');
+	const list = page.getByTestId('stale-list');
+	await expect(list).toContainText('J122515');
+	await expect(list).toContainText('1a');
+	await expect(list.getByTestId('stale-age')).toContainText('Critical for 2h');
 
 	await page.getByTestId('clean-stale').click();
 	// The edge and both bare endpoints go, as one undoable change.
