@@ -63,8 +63,10 @@
 		after(
 			act.mutateAsync(() => (id ? api.updateAlert(mapId, id, body) : api.createAlert(mapId, body))),
 			() => {
-				editing = null;
-				creating = false;
+				// The list is back before the save settles, so another alert may be open by now:
+				// only close the form that was saved.
+				if (!id) creating = false;
+				else if (editing?.id === id) editing = null;
 			},
 		);
 	}
