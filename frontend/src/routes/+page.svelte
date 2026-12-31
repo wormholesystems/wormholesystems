@@ -240,15 +240,12 @@
 	>
 		<OverlayDemo />
 		<div class="mt-8 flex flex-wrap items-center gap-3">
-			<Button
-				href="https://github.com/wormholesystems/wormholesystems/releases?q=Desktop"
-				variant="outline"
-			>
+			<Button href="https://github.com/wormholesystems/desktop/releases/latest" variant="outline">
 				<DownloadIcon data-icon="inline-start" />
 				Download
 			</Button>
 			<a
-				href="https://github.com/wormholesystems/wormholesystems/tree/main/desktop#readme"
+				href="https://github.com/wormholesystems/desktop#readme"
 				class="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
 			>
 				How it works

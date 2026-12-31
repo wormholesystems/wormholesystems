@@ -66,10 +66,10 @@ above the client.
 - Keys mark the hole you just flew as reduced, critical or end of life, and name the
   system you are in.
 
-Download it from the [releases](https://github.com/wormholesystems/wormholesystems/releases?q=Desktop)
+Download it from its [latest release](https://github.com/wormholesystems/desktop/releases/latest)
 (a setup exe or portable zip for Windows, a DMG for macOS, an AppImage for Linux). It
 updates itself from there. How it works and how to build it is in
-[`desktop/README.md`](./desktop/README.md).
+[its own repository](https://github.com/wormholesystems/desktop).
 
 ## Run your own
 
