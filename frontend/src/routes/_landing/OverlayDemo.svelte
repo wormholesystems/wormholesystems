@@ -2,7 +2,8 @@
 	// The desktop app's overlay, redrawn: it is a native window over the game, so there is
 	// no page of the website to take a screenshot of. It shows the signature demo's system
 	// right after a paste and a jump, on invented data, and is dark in either theme because
-	// what it floats over is. Change it with the panel in `desktop/src/sigs.rs`.
+	// what it floats over is. Change it with the panel in `src/sigs.rs` of
+	// wormholesystems/desktop.
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import EllipsisVerticalIcon from '@lucide/svelte/icons/ellipsis-vertical';
 	import MapIcon from '@lucide/svelte/icons/map';

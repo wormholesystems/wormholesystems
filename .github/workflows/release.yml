@@ -77,8 +77,9 @@ jobs:
           sha256sum wsctl-* > SHA256SUMS
           cat SHA256SUMS
 
-      # The desktop app releases from this repo too: notes start at the previous wsctl tag,
-      # and this one is marked latest, which is what install.sh downloads.
+      # The desktop app's old releases are in this repo too, and desktop-v0.10.0 has to stay:
+      # older installs find wormholesystems/desktop through it. So notes start at the previous
+      # wsctl tag, and this one is marked latest, which is what install.sh downloads.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
