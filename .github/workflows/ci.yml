@@ -6,19 +6,17 @@ name: CI
 #   e2e       does the whole stack pass the Playwright suite, on its own seeded database
 #   offline   can the release image compile without a database
 #
-# main runs them again after a merge for the caches: a pull request can read main's, but not
-# another pull request's.
+# On pull requests only: main takes nothing but an up-to-date branch whose checks passed, so a
+# merge has nothing new to check. What main keeps warm for them is in rust-cache.yml.
 on:
-  push:
-    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
-# A new push to a pull request replaces the run before it. Every commit on main finishes.
+# A new push to a pull request replaces the run before it.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -58,6 +56,9 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
+          save-if: false
 
       # The parse tests read real SDE files, which are a 100MB download kept out of the
       # repo. Cached against CCP's build number, so a new build fetches once and every run
@@ -130,6 +131,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
+          save-if: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -227,6 +231,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
+          save-if: false
 
       - name: Compile against the query cache
         run: |
