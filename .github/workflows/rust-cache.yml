@@ -1,0 +1,60 @@
+name: Rust cache
+
+# A pull request can only read its own caches and main's, and CI runs on pull requests only, so
+# main builds the dependencies here, fetches the SDE, and saves both for all of them.
+on:
+  push:
+    branches: [main]
+  # GitHub drops a cache nobody read for a week. Twice a week keeps it through a quiet one.
+  schedule:
+    - cron: "0 5 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-cache
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: build and save
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SQLX_OFFLINE: "true"
+      WS_CONTACT_NAME: "WormholeSystems CI"
+      WS_CONTACT_EMAIL: "ci@wormhole.systems"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
+
+      - name: Which SDE build is current
+        id: sde
+        run: |
+          build=$(curl -fsS --max-time 20 https://developers.eveonline.com/static-data/tranquility/latest.jsonl \
+            | sed -n 's/.*"buildNumber": *\([0-9]*\).*/\1/p')
+          echo "build=${build:-unknown}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the SDE
+        id: sde-cache
+        uses: actions/cache@v6
+        with:
+          path: data/sde
+          key: sde-${{ steps.sde.outputs.build }}
+
+      - name: Fetch the SDE
+        if: steps.sde-cache.outputs.cache-hit != 'true'
+        run: cargo run --locked -- sde-fetch
+
+      - name: Clippy build
+        run: cargo clippy --workspace --all-targets --locked
+
+      - name: Test build
+        run: cargo test --workspace --locked --no-run
